@@ -1,0 +1,27 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build outputs
+dist/
+dist-ssr/
+src-tauri/target/
+src-tauri/gen/
+
+# Signing keys & secrets (NEVER commit private keys!)
+.tauri/
+*.key
+*.key.pub
+.env
+.env.local
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# IDE
+.vscode/*
+!.vscode/extensions.json
+.idea/

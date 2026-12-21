@@ -1,0 +1,331 @@
+import React from "react";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import {
+  CheckCircle2,
+  Download,
+  ExternalLink,
+  Keyboard,
+  Loader2,
+  Monitor,
+  Moon,
+  RefreshCw,
+  Sun,
+  X,
+} from "lucide-react";
+import type { AppSettings, MemoVisibility, ThemeMode, UpdateInfoState } from "../types/memos";
+import { GITHUB_RELEASES_URL, GITHUB_REPO } from "../services/updater";
+import { isTauriRuntime } from "../services/localStore";
+
+interface SettingsModalProps {
+  open: boolean;
+  onClose: () => void;
+  settings: AppSettings;
+  onChangeSettings: (patch: Partial<AppSettings>) => void;
+  updateState: UpdateInfoState;
+  onCheckUpdate: () => void;
+  onInstallUpdate: () => void;
+}
+
+export const SettingsModal: React.FC<SettingsModalProps> = ({
+  open,
+  onClose,
+  settings,
+  onChangeSettings,
+  updateState,
+  onCheckUpdate,
+  onInstallUpdate,
+}) => {
+  if (!open) return null;
+
+  const openExternal = (url: string) => {
+    if (isTauriRuntime()) void openUrl(url);
+    else window.open(url, "_blank", "noopener,noreferrer");
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 backdrop-blur-[2px] p-4">
+      <div className="w-full max-w-xl rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-2xl overflow-hidden flex flex-col max-h-[88vh]">
+        <div className="px-5 py-4 border-b border-slate-200/80 dark:border-zinc-800 flex items-center justify-between">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900 dark:text-zinc-100">
+              偏好设置与自动更新
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
+              自定义 Windows 桌面行为与 GitHub Releases 自动更新
+            </p>
+          </div>
+          <button
+            onClick={onClose}
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-800"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="p-5 space-y-5 overflow-y-auto">
+          {/* Auto-Update Section */}
+          <section className="rounded-2xl border border-emerald-200/80 dark:border-emerald-900/60 bg-emerald-50/50 dark:bg-emerald-950/20 p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="text-sm font-semibold text-slate-800 dark:text-zinc-100 flex items-center gap-2">
+                  GitHub 自动更新
+                  <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-slate-600 dark:text-zinc-300">
+                    v{updateState.currentVersion}
+                  </span>
+                </div>
+                <div className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
+                  更新源：github.com/{GITHUB_REPO}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                disabled={updateState.status === "checking" || updateState.status === "downloading"}
+                onClick={onCheckUpdate}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-slate-700 dark:text-zinc-200 hover:border-emerald-500 transition disabled:opacity-50"
+              >
+                {updateState.status === "checking" ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-500" />
+                ) : (
+                  <RefreshCw className="w-3.5 h-3.5 text-emerald-500" />
+                )}
+                检查更新
+              </button>
+            </div>
+
+            {updateState.status === "up-to-date" && (
+              <div className="flex items-center gap-2 text-xs text-emerald-700 dark:text-emerald-300">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                当前已是最新版本 (v{updateState.currentVersion})
+              </div>
+            )}
+
+            {updateState.status === "available" && (
+              <div className="rounded-xl bg-white dark:bg-zinc-900 border border-emerald-200 dark:border-emerald-800/70 p-3 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                    发现新版本 v{updateState.latestVersion}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => openExternal(updateState.releaseUrl || GITHUB_RELEASES_URL)}
+                    className="text-[11px] text-slate-500 hover:text-emerald-600 flex items-center gap-0.5"
+                  >
+                    发布说明 <ExternalLink className="w-3 h-3" />
+                  </button>
+                </div>
+                {updateState.releaseNotes && (
+                  <p className="text-xs text-slate-600 dark:text-zinc-300 whitespace-pre-line max-h-24 overflow-y-auto">
+                    {updateState.releaseNotes}
+                  </p>
+                )}
+                <div className="flex items-center gap-2">
+                  {updateState.canAutoInstall ? (
+                    <button
+                      type="button"
+                      onClick={onInstallUpdate}
+                      className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-emerald-500 hover:bg-emerald-600 text-white transition"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      立即下载并重启更新
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => openExternal(updateState.releaseUrl || GITHUB_RELEASES_URL)}
+                      className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-emerald-500 hover:bg-emerald-600 text-white transition"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      前往 GitHub Releases 下载
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {updateState.status === "downloading" && (
+              <div className="space-y-1.5">
+                <div className="flex justify-between text-xs text-slate-600 dark:text-zinc-300">
+                  <span>正在下载并校验更新签名...</span>
+                  <span>{updateState.progress ?? 0}%</span>
+                </div>
+                <div className="w-full h-2 rounded-full bg-slate-200 dark:bg-zinc-800 overflow-hidden">
+                  <div
+                    className="h-full bg-emerald-500 transition-all duration-200"
+                    style={{ width: `${updateState.progress ?? 10}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {updateState.status === "error" && (
+              <div className="text-xs text-rose-600 dark:text-rose-400">
+                {updateState.error || "检查更新失败"}
+              </div>
+            )}
+
+            <label className="flex items-center justify-between pt-1 cursor-pointer">
+              <span className="text-xs text-slate-600 dark:text-zinc-300">启动时自动静默检查更新</span>
+              <input
+                type="checkbox"
+                checked={settings.autoCheckUpdate}
+                onChange={(e) => onChangeSettings({ autoCheckUpdate: e.target.checked })}
+                className="accent-emerald-500 w-4 h-4"
+              />
+            </label>
+          </section>
+
+          {/* Appearance */}
+          <section className="space-y-3">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-zinc-500">
+              外观与排版
+            </h3>
+            <div className="grid grid-cols-3 gap-2">
+              {(
+                [
+                  { value: "system", label: "跟随系统", icon: Monitor },
+                  { value: "light", label: "浅色模式", icon: Sun },
+                  { value: "dark", label: "深色模式", icon: Moon },
+                ] as Array<{ value: ThemeMode; label: string; icon: React.FC<{ className?: string }> }>
+              ).map((item) => {
+                const Icon = item.icon;
+                const active = settings.theme === item.value;
+                return (
+                  <button
+                    key={item.value}
+                    type="button"
+                    onClick={() => onChangeSettings({ theme: item.value })}
+                    className={`flex items-center justify-center gap-2 py-2 rounded-xl border text-xs font-medium transition ${
+                      active
+                        ? "border-emerald-500 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300"
+                        : "border-slate-200 dark:border-zinc-800 text-slate-600 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-800/60"
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center justify-between">
+              <span className="text-xs text-slate-700 dark:text-zinc-300">默认笔记可见性</span>
+              <select
+                value={settings.defaultVisibility}
+                onChange={(e) =>
+                  onChangeSettings({ defaultVisibility: e.target.value as MemoVisibility })
+                }
+                className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-950 text-xs"
+              >
+                <option value="PRIVATE">仅自己可见 (Private)</option>
+                <option value="PROTECTED">登录成员可见 (Protected)</option>
+                <option value="PUBLIC">公开可见 (Public)</option>
+              </select>
+            </div>
+
+            <div className="flex items-center justify-between">
+              <span className="text-xs text-slate-700 dark:text-zinc-300">正文字体大小</span>
+              <div className="flex items-center gap-1 bg-slate-100 dark:bg-zinc-800 p-0.5 rounded-lg">
+                {(
+                  [
+                    { id: "sm", label: "紧凑" },
+                    { id: "base", label: "标准" },
+                    { id: "lg", label: "舒适" },
+                  ] as const
+                ).map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => onChangeSettings({ fontSize: s.id })}
+                    className={`px-2.5 py-1 rounded-md text-xs transition ${
+                      settings.fontSize === s.id
+                        ? "bg-white dark:bg-zinc-700 text-slate-900 dark:text-white shadow-xs font-medium"
+                        : "text-slate-500 dark:text-zinc-400"
+                    }`}
+                  >
+                    {s.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </section>
+
+          {/* Windows Native Behavior */}
+          <section className="space-y-3">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-zinc-500">
+              Windows 桌面体验
+            </h3>
+
+            <label className="flex items-center justify-between cursor-pointer">
+              <div>
+                <div className="text-xs font-medium text-slate-700 dark:text-zinc-200">
+                  关闭主窗口时最小化到系统托盘
+                </div>
+                <div className="text-[11px] text-slate-400 dark:text-zinc-500">
+                  保持后台驻留，随时通过全局快捷键秒开记录
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={settings.closeToTray}
+                onChange={(e) => onChangeSettings({ closeToTray: e.target.checked })}
+                className="accent-emerald-500 w-4 h-4"
+              />
+            </label>
+
+            <label className="flex items-center justify-between cursor-pointer">
+              <div>
+                <div className="text-xs font-medium text-slate-700 dark:text-zinc-200">
+                  随 Windows 开机自启动
+                </div>
+                <div className="text-[11px] text-slate-400 dark:text-zinc-500">
+                  登录后自动静默驻留到系统托盘
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={settings.launchAtStartup}
+                onChange={(e) => onChangeSettings({ launchAtStartup: e.target.checked })}
+                className="accent-emerald-500 w-4 h-4"
+              />
+            </label>
+
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-zinc-200">
+                <Keyboard className="w-3.5 h-3.5 text-emerald-500" />
+                全局快速呼出热键
+              </div>
+              <select
+                value={settings.globalShortcut}
+                onChange={(e) => onChangeSettings({ globalShortcut: e.target.value })}
+                className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-950 text-xs font-mono"
+              >
+                <option value="Alt+Shift+M">Alt + Shift + M</option>
+                <option value="Ctrl+Alt+M">Ctrl + Alt + M</option>
+                <option value="Ctrl+Shift+M">Ctrl + Shift + M</option>
+                <option value="">禁用全局热键</option>
+              </select>
+            </div>
+          </section>
+        </div>
+
+        <div className="px-5 py-3 border-t border-slate-200/80 dark:border-zinc-800 flex items-center justify-between bg-slate-50/70 dark:bg-zinc-950/40">
+          <button
+            type="button"
+            onClick={() => openExternal(`https://github.com/${GITHUB_REPO}`)}
+            className="text-xs text-slate-500 hover:text-emerald-600 flex items-center gap-1"
+          >
+            GitHub 仓库 <ExternalLink className="w-3 h-3" />
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-1.5 rounded-xl text-xs font-semibold bg-slate-900 dark:bg-zinc-100 text-white dark:text-zinc-900 hover:opacity-90 transition"
+          >
+            完成
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
