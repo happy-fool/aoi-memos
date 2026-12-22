@@ -12,7 +12,15 @@ import {
   Sun,
   X,
 } from "lucide-react";
-import type { AppSettings, MemoVisibility, ThemeMode, UpdateInfoState } from "../types/memos";
+import type {
+  AppSettings,
+  MemoVisibility,
+  RuntimeModeInfo,
+  ThemeMode,
+  UpdateInfoState,
+} from "../types/memos";
+import { invoke } from "@tauri-apps/api/core";
+import { FolderOpen } from "lucide-react";
 import { GITHUB_RELEASES_URL, GITHUB_REPO } from "../services/updater";
 import { isTauriRuntime } from "../services/localStore";
 
@@ -22,6 +30,7 @@ interface SettingsModalProps {
   settings: AppSettings;
   onChangeSettings: (patch: Partial<AppSettings>) => void;
   updateState: UpdateInfoState;
+  runtimeMode: RuntimeModeInfo;
   onCheckUpdate: () => void;
   onInstallUpdate: () => void;
 }
@@ -32,6 +41,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   settings,
   onChangeSettings,
   updateState,
+  runtimeMode,
   onCheckUpdate,
   onInstallUpdate,
 }) => {
@@ -72,6 +82,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-slate-600 dark:text-zinc-300">
                     v{updateState.currentVersion}
                   </span>
+                  {runtimeMode.isPortable && (
+                    <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+                      便携版 Portable
+                    </span>
+                  )}
                 </div>
                 <div className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
                   更新源：github.com/{GITHUB_REPO}
@@ -127,7 +142,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-emerald-500 hover:bg-emerald-600 text-white transition"
                     >
                       <Download className="w-3.5 h-3.5" />
-                      立即下载并重启更新
+                      {runtimeMode.isPortable ? "一键更新便携版并重启" : "立即下载并重启更新"}
                     </button>
                   ) : (
                     <button
@@ -306,6 +321,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <option value="">禁用全局热键</option>
               </select>
             </div>
+            {runtimeMode.dataDir && (
+              <div className="flex items-center justify-between gap-3 pt-1 border-t border-slate-200/70 dark:border-zinc-800">
+                <div className="min-w-0">
+                  <div className="text-xs font-medium text-slate-700 dark:text-zinc-200">
+                    {runtimeMode.isPortable ? "便携数据目录（与程序同目录）" : "本地数据目录"}
+                  </div>
+                  <div className="text-[11px] text-slate-400 dark:text-zinc-500 truncate">
+                    {runtimeMode.dataDir}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isTauriRuntime()) void invoke("open_data_dir");
+                  }}
+                  className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs border border-slate-200 dark:border-zinc-700 text-slate-600 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800 transition"
+                >
+                  <FolderOpen className="w-3.5 h-3.5 text-emerald-500" />
+                  打开目录
+                </button>
+              </div>
+            )}
           </section>
         </div>
 

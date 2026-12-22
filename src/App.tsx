@@ -19,6 +19,7 @@ import type {
   MemoAttachment,
   MemoVisibility,
   PersistedStore,
+  RuntimeModeInfo,
   UpdateInfoState,
 } from "./types/memos";
 import {
@@ -37,6 +38,7 @@ import {
   checkForAppUpdate,
   downloadAndInstallUpdate,
   getCurrentAppVersion,
+  getRuntimeModeInfo,
 } from "./services/updater";
 import { extractTags } from "./utils/markdown";
 import { toDateKey } from "./utils/date";
@@ -68,7 +70,12 @@ export function App() {
 
   const [updateState, setUpdateState] = useState<UpdateInfoState>({
     status: "idle",
-    currentVersion: "0.1.0",
+    currentVersion: "0.1.1",
+  });
+  const [runtimeMode, setRuntimeMode] = useState<RuntimeModeInfo>({
+    isPortable: false,
+    dataDir: "",
+    exeDir: "",
   });
   const [dismissUpdateBanner, setDismissUpdateBanner] = useState(false);
 
@@ -93,6 +100,11 @@ export function App() {
     getCurrentAppVersion().then((v) => {
       if (active) {
         setUpdateState((prev) => ({ ...prev, currentVersion: v }));
+      }
+    });
+    getRuntimeModeInfo().then((mode) => {
+      if (active) {
+        setRuntimeMode(mode);
       }
     });
     return () => {
@@ -470,6 +482,7 @@ export function App() {
         onRefresh={() => void refreshRemote()}
         isSyncing={isSyncing}
         updateState={updateState}
+        isPortable={runtimeMode.isPortable}
         onOpenUpdateSettings={() => setSettingsOpen(true)}
       />
 
@@ -646,6 +659,7 @@ export function App() {
         settings={store.settings}
         onChangeSettings={handleUpdateSettings}
         updateState={updateState}
+        runtimeMode={runtimeMode}
         onCheckUpdate={() => void handleCheckUpdate(false)}
         onInstallUpdate={() => void handleInstallUpdate()}
       />

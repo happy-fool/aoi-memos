@@ -3,15 +3,36 @@ use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
+use std::io::{Cursor, Write};
 use std::path::PathBuf;
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 
+#[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
+
 struct AppRuntimeState {
     close_to_tray: AtomicBool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RuntimeModeInfo {
+    is_portable: bool,
+    data_dir: String,
+    exe_dir: String,
+}
+
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct PortableUpdateProgress {
+    progress: u8,
+    downloaded_bytes: u64,
+    total_bytes: Option<u64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -54,6 +75,44 @@ struct FetchAssetPayload {
     allow_insecure_tls: Option<bool>,
 }
 
+/// Detect whether the app is running in Portable mode.
+/// Triggered when `portable.flag` / `portable.txt` or a `data` directory exists beside the executable,
+/// or when the executable name contains "portable".
+fn detect_portable_data_dir() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let exe_dir = exe.parent()?;
+    let stem_has_portable = exe
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase().contains("portable"))
+        .unwrap_or(false);
+
+    if exe_dir.join("portable.flag").exists()
+        || exe_dir.join("portable.txt").exists()
+        || exe_dir.join("data").is_dir()
+        || stem_has_portable
+    {
+        Some(exe_dir.join("data"))
+    } else {
+        None
+    }
+}
+
+fn resolve_data_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = if let Some(portable_dir) = detect_portable_data_dir() {
+        portable_dir
+    } else {
+        app.path()
+            .app_data_dir()
+            .map_err(|e| format!("Cannot resolve app data dir: {e}"))?
+    };
+
+    if !dir.exists() {
+        fs::create_dir_all(&dir).map_err(|e| format!("Cannot create data dir: {e}"))?;
+    }
+    Ok(dir)
+}
+
 fn build_client(allow_insecure_tls: bool, timeout_secs: u64) -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .danger_accept_invalid_certs(allow_insecure_tls)
@@ -75,6 +134,35 @@ fn parse_headers(headers: Option<HashMap<String, String>>) -> Result<HeaderMap, 
         }
     }
     Ok(map)
+}
+
+#[tauri::command]
+fn get_runtime_mode(app: AppHandle) -> Result<RuntimeModeInfo, String> {
+    let is_portable = detect_portable_data_dir().is_some();
+    let data_dir = resolve_data_dir(&app)?;
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+        .unwrap_or_default();
+
+    Ok(RuntimeModeInfo {
+        is_portable,
+        data_dir: data_dir.to_string_lossy().to_string(),
+        exe_dir: exe_dir.to_string_lossy().to_string(),
+    })
+}
+
+#[tauri::command]
+fn open_data_dir(app: AppHandle) -> Result<(), String> {
+    let dir = resolve_data_dir(&app)?;
+    #[cfg(target_os = "windows")]
+    {
+        Command::new("explorer")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| format!("Failed to open Explorer: {e}"))?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -122,7 +210,6 @@ async fn memos_http_request(payload: HttpRequestPayload) -> Result<HttpResponseP
 async fn memos_http_upload(payload: HttpUploadPayload) -> Result<HttpResponsePayload, String> {
     let client = build_client(payload.allow_insecure_tls.unwrap_or(false), 60)?;
     let mut header_map = parse_headers(payload.headers)?;
-    // Multipart sets its own Content-Type with boundary
     header_map.remove(reqwest::header::CONTENT_TYPE);
 
     let bytes = BASE64
@@ -178,7 +265,10 @@ async fn memos_fetch_asset(payload: FetchAssetPayload) -> Result<String, String>
         .map_err(|e| format!("Failed to fetch asset: {e}"))?;
 
     if !resp.status().is_success() {
-        return Err(format!("Asset request returned HTTP {}", resp.status().as_u16()));
+        return Err(format!(
+            "Asset request returned HTTP {}",
+            resp.status().as_u16()
+        ));
     }
 
     let content_type = resp
@@ -200,14 +290,154 @@ async fn memos_fetch_asset(payload: FetchAssetPayload) -> Result<String, String>
     Ok(format!("data:{content_type};base64,{}", BASE64.encode(bytes)))
 }
 
-fn store_path(app: &AppHandle) -> Result<PathBuf, String> {
-    let dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("Cannot resolve app data dir: {e}"))?;
-    if !dir.exists() {
-        fs::create_dir_all(&dir).map_err(|e| format!("Cannot create app data dir: {e}"))?;
+#[tauri::command]
+async fn install_portable_update(app: AppHandle, download_url: String) -> Result<(), String> {
+    if detect_portable_data_dir().is_none() {
+        return Err("当前不是便携版运行模式".to_string());
     }
+    if !download_url.starts_with("https://github.com/happy-fool/aoi-memos/releases/") {
+        return Err("更新包地址不受信任，仅允许来自官方 GitHub Releases 的更新".to_string());
+    }
+
+    let cur_exe = std::env::current_exe().map_err(|e| format!("无法获取当前程序路径: {e}"))?;
+    let exe_dir = cur_exe
+        .parent()
+        .ok_or_else(|| "无法获取当前程序目录".to_string())?;
+    let staged_exe = exe_dir.join("aoi-memos.exe.new");
+
+    let client = build_client(false, 180)?;
+    let mut resp = client
+        .get(&download_url)
+        .send()
+        .await
+        .map_err(|e| format!("下载便携版更新包失败: {e}"))?;
+
+    if !resp.status().is_success() {
+        return Err(format!(
+            "下载便携版更新包返回错误 HTTP {}",
+            resp.status().as_u16()
+        ));
+    }
+
+    let total_bytes = resp.content_length();
+    let mut zip_bytes: Vec<u8> = match total_bytes {
+        Some(len) if len < 100 * 1024 * 1024 => Vec::with_capacity(len as usize),
+        _ => Vec::new(),
+    };
+    let mut downloaded: u64 = 0;
+
+    let _ = app.emit(
+        "aoi:portable-update-progress",
+        PortableUpdateProgress {
+            progress: 0,
+            downloaded_bytes: 0,
+            total_bytes,
+        },
+    );
+
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|e| format!("读取更新包数据失败: {e}"))?
+    {
+        zip_bytes.extend_from_slice(&chunk);
+        downloaded += chunk.len() as u64;
+        let pct = match total_bytes {
+            Some(total) if total > 0 => ((downloaded.saturating_mul(95)) / total).min(95) as u8,
+            _ => 50,
+        };
+        let _ = app.emit(
+            "aoi:portable-update-progress",
+            PortableUpdateProgress {
+                progress: pct,
+                downloaded_bytes: downloaded,
+                total_bytes,
+            },
+        );
+    }
+
+    // Extract the updated executable from the portable zip archive
+    let reader = Cursor::new(zip_bytes);
+    let mut archive =
+        zip::ZipArchive::new(reader).map_err(|e| format!("解压更新包失败: {e}"))?;
+
+    let mut extracted = false;
+    for i in 0..archive.len() {
+        let mut entry = archive
+            .by_index(i)
+            .map_err(|e| format!("读取压缩包条目失败: {e}"))?;
+        let name = entry
+            .name()
+            .map_err(|e| format!("读取压缩包条目名失败: {e}"))?
+            .to_ascii_lowercase();
+        if !entry.is_dir() && name.ends_with(".exe") {
+            let mut out = fs::File::create(&staged_exe)
+                .map_err(|e| format!("写入新版本程序失败: {e}"))?;
+            std::io::copy(&mut entry, &mut out)
+                .map_err(|e| format!("提取新版本程序失败: {e}"))?;
+            out.flush().map_err(|e| format!("刷新文件失败: {e}"))?;
+            extracted = true;
+            break;
+        }
+    }
+
+    if !extracted {
+        return Err("更新压缩包中未找到可执行文件 (.exe)".to_string());
+    }
+
+    let _ = app.emit(
+        "aoi:portable-update-progress",
+        PortableUpdateProgress {
+            progress: 100,
+            downloaded_bytes: downloaded,
+            total_bytes,
+        },
+    );
+
+    // Launch detached PowerShell helper (UTF-16LE EncodedCommand handles all Unicode/Chinese paths safely)
+    #[cfg(target_os = "windows")]
+    {
+        let pid = std::process::id();
+        let escape_ps = |p: &PathBuf| p.to_string_lossy().replace('\'', "''");
+        let ps_script = format!(
+            "try {{ Wait-Process -Id {pid} -ErrorAction SilentlyContinue }} catch {{}}; \
+             Start-Sleep -Milliseconds 400; \
+             Move-Item -LiteralPath '{}' -Destination '{}' -Force; \
+             Start-Process -FilePath '{}'",
+            escape_ps(&staged_exe),
+            escape_ps(&cur_exe),
+            escape_ps(&cur_exe),
+        );
+        let utf16: Vec<u8> = ps_script
+            .encode_utf16()
+            .flat_map(|c| c.to_le_bytes())
+            .collect();
+        let encoded = BASE64.encode(utf16);
+
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-EncodedCommand",
+                &encoded,
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| format!("启动更新替换程序失败: {e}"))?;
+
+        app.exit(0);
+    }
+
+    Ok(())
+}
+
+fn store_path(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = resolve_data_dir(app)?;
     Ok(dir.join("aoi-memos-store.json"))
 }
 
@@ -254,6 +484,13 @@ fn reveal_window(app: &AppHandle, emit_quick_capture: bool) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // In Portable mode, keep WebView2 profile & cache inside <exe_dir>\data\webview2
+    if let Some(portable_data_dir) = detect_portable_data_dir() {
+        let webview_dir = portable_data_dir.join("webview2");
+        let _ = fs::create_dir_all(&webview_dir);
+        std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", &webview_dir);
+    }
+
     tauri::Builder::default()
         .manage(AppRuntimeState {
             close_to_tray: AtomicBool::new(true),
@@ -278,7 +515,8 @@ pub fn run() {
                 true,
                 None::<&str>,
             )?;
-            let update_item = MenuItem::with_id(app, "check_update", "检查更新", true, None::<&str>)?;
+            let update_item =
+                MenuItem::with_id(app, "check_update", "检查更新", true, None::<&str>)?;
             let separator = PredefinedMenuItem::separator(app)?;
             let quit_item = MenuItem::with_id(app, "quit", "退出程序", true, None::<&str>)?;
 
@@ -322,7 +560,6 @@ pub fn run() {
 
             let _tray = tray_builder.build(app)?;
 
-            // Start minimized if launched via autostart with --minimized
             let start_minimized = std::env::args().any(|arg| arg == "--minimized");
             if start_minimized {
                 if let Some(window) = app.get_webview_window("main") {
@@ -342,9 +579,12 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            get_runtime_mode,
+            open_data_dir,
             memos_http_request,
             memos_http_upload,
             memos_fetch_asset,
+            install_portable_update,
             load_local_store,
             save_local_store,
             set_close_to_tray,

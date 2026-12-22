@@ -13,23 +13,30 @@ $Version = $TauriConf.version
 $Tag = "v$Version"
 $Repo = "happy-fool/aoi-memos"
 
-Write-Host "[Release] Building Aoi Memos $Tag ..." -ForegroundColor Cyan
+Write-Host "[Release] Building Aoi Memos $Tag (NSIS + Portable)..." -ForegroundColor Cyan
 & (Join-Path $PSScriptRoot "build-windows.ps1")
 
 $NsisDir = Join-Path $ProjectRoot "src-tauri\target\release\bundle\nsis"
-$ExeFile = Get-ChildItem $NsisDir -Filter "*-setup.exe" | Select-Object -First 1
-$SigFile = Get-ChildItem $NsisDir -Filter "*-setup.exe.sig" | Select-Object -First 1
+$PortableDir = Join-Path $ProjectRoot "src-tauri\target\release\bundle\portable"
+$ExeFile = Get-ChildItem $NsisDir -Filter "*_${Version}_*-setup.exe" | Select-Object -First 1
+$SigFile = Get-ChildItem $NsisDir -Filter "*_${Version}_*-setup.exe.sig" | Select-Object -First 1
+$PortableZip = Get-ChildItem $PortableDir -Filter "*_${Version}_*-portable.zip" | Select-Object -First 1
 
 if (-not $ExeFile -or -not $SigFile) {
     throw "Could not find signed NSIS installer (.exe and .exe.sig) in $NsisDir"
 }
 
+$AssetsToUpload = @($ExeFile.FullName, $SigFile.FullName)
+if ($PortableZip) {
+    $AssetsToUpload += $PortableZip.FullName
+}
+
 Write-Host "[Release] Creating/updating GitHub Release $Tag ..." -ForegroundColor Cyan
 gh release view $Tag --repo $Repo *> $null
 if ($LASTEXITCODE -eq 0) {
-    gh release upload $Tag $ExeFile.FullName $SigFile.FullName --repo $Repo --clobber
+    gh release upload $Tag @AssetsToUpload --repo $Repo --clobber
 } else {
-    gh release create $Tag $ExeFile.FullName $SigFile.FullName `
+    gh release create $Tag @AssetsToUpload `
         --repo $Repo `
         --title "Aoi Memos $Tag" `
         --notes $Notes

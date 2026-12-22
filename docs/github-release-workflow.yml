@@ -1,4 +1,4 @@
-name: Release Windows Installer
+name: Release Windows Installer & Portable
 
 on:
   push:
@@ -38,6 +38,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build and publish Tauri Windows Release
+        id: tauri-release
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -49,8 +50,24 @@ jobs:
           releaseBody: |
             ## Aoi Memos v__VERSION__
 
-            - Windows 原生安装包 (`*-setup.exe`)
-            - 支持客户端内自动检测并一键静默更新 (`latest.json`)
+            - **安装版**：`*-setup.exe`（支持客户端内签名自动更新 `latest.json`）
+            - **便携版 (Portable)**：`*-portable.zip`（解压即用，数据与缓存全保存在同目录 `data/` 下，同样支持客户端内一键自动更新）
           releaseDraft: false
           prerelease: false
           includeUpdaterJson: true
+
+      - name: Package and upload Portable ZIP
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $conf = Get-Content "src-tauri/tauri.conf.json" -Raw | ConvertFrom-Json
+          $ver = $conf.version
+          $tag = "v$ver"
+          $staging = "src-tauri/target/release/bundle/portable/Aoi-Memos-Portable"
+          $zip = "src-tauri/target/release/bundle/portable/Aoi.Memos_${ver}_x64-portable.zip"
+          New-Item -ItemType Directory -Force -Path $staging | Out-Null
+          Copy-Item "src-tauri/target/release/aoi-memos.exe" "$staging/aoi-memos.exe"
+          Set-Content -Path "$staging/portable.flag" -Value "Portable mode enabled" -Encoding UTF8
+          Compress-Archive -Path "$staging/*" -DestinationPath $zip -Force
+          gh release upload $tag $zip --clobber

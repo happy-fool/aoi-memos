@@ -1,4 +1,4 @@
-param(
+﻿param(
     [switch]$DebugBuild
 )
 
@@ -29,6 +29,51 @@ if ($LASTEXITCODE -ne 0) {
     throw "Build failed with exit code $LASTEXITCODE"
 }
 
-Write-Host "[Aoi Memos] Build completed! Output:" -ForegroundColor Green
+# Assemble Portable ZIP bundle (standalone exe + portable.flag + instructions)
+if (-not $DebugBuild) {
+    $TauriConf = Get-Content (Join-Path $ProjectRoot "src-tauri\tauri.conf.json") -Raw | ConvertFrom-Json
+    $Version = $TauriConf.version
+    $ReleaseDir = Join-Path $ProjectRoot "src-tauri\target\release"
+    $ExePath = Join-Path $ReleaseDir "aoi-memos.exe"
+    $PortableRoot = Join-Path $ReleaseDir "bundle\portable"
+    $StagingDir = Join-Path $PortableRoot "Aoi-Memos-Portable"
+    $ZipPath = Join-Path $PortableRoot "Aoi Memos_${Version}_x64-portable.zip"
+
+    if (Test-Path $StagingDir) { Remove-Item -Recurse -Force $StagingDir }
+    if (Test-Path $ZipPath) { Remove-Item -Force $ZipPath }
+    New-Item -ItemType Directory -Force -Path $StagingDir | Out-Null
+
+    Copy-Item -LiteralPath $ExePath -Destination (Join-Path $StagingDir "aoi-memos.exe")
+    $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText(
+        (Join-Path $StagingDir "portable.flag"),
+        "Portable mode enabled. Keep this file beside aoi-memos.exe to store all data in .\data\`n",
+        $Utf8NoBom
+    )
+
+    $PortableReadme = @"
+Aoi Memos v$Version 便携版 (Portable)
+====================================
+
+1. 双击运行 aoi-memos.exe 即可免安装使用。
+2. 同目录下的 portable.flag 文件会开启便携模式：
+   - 所有账号配置、本地笔记数据均保存在本目录的 .\data\aoi-memos-store.json
+   - WebView2 缓存也保存在本目录的 .\data\webview2\，不会在系统 C 盘残留数据
+   - 可将整个文件夹复制到 U 盘或任意目录随身携带。
+3. 支持在「设置与更新」中一键在线升级便携版：程序会自动下载新版便携包、替换主程序并重启，.\data\ 中的数据完整保留。
+"@
+    [System.IO.File]::WriteAllText(
+        (Join-Path $StagingDir "使用说明-便携版.txt"),
+        $PortableReadme,
+        $Utf8NoBom
+    )
+
+    Compress-Archive -Path "$StagingDir\*" -DestinationPath $ZipPath -CompressionLevel Optimal
+    Write-Host "[Aoi Memos] Portable bundle created: $ZipPath" -ForegroundColor Green
+}
+
+Write-Host "[Aoi Memos] Build completed! Outputs:" -ForegroundColor Green
 Get-ChildItem "$ProjectRoot\src-tauri\target\release\bundle\nsis" -ErrorAction SilentlyContinue |
+    Select-Object Name, Length, FullName
+Get-ChildItem "$ProjectRoot\src-tauri\target\release\bundle\portable" -Filter "*.zip" -ErrorAction SilentlyContinue |
     Select-Object Name, Length, FullName

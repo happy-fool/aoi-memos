@@ -63,6 +63,12 @@ export interface PersistedStore {
   settings: AppSettings;
 }
 
+export interface RuntimeModeInfo {
+  isPortable: boolean;
+  dataDir: string;
+  exeDir: string;
+}
+
 export type UpdateStatus =
   | "idle"
   | "checking"
@@ -79,6 +85,8 @@ export interface UpdateInfoState {
   releaseNotes?: string;
   releaseDate?: string;
   releaseUrl?: string;
+  portableDownloadUrl?: string;
+  isPortable?: boolean;
   progress?: number; // 0-100
   downloadedBytes?: number;
   totalBytes?: number;

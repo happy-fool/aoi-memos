@@ -37,6 +37,7 @@ interface SidebarProps {
   onRefresh: () => void;
   isSyncing: boolean;
   updateState: UpdateInfoState;
+  isPortable: boolean;
   onOpenUpdateSettings: () => void;
 }
 
@@ -56,6 +57,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onRefresh,
   isSyncing,
   updateState,
+  isPortable,
   onOpenUpdateSettings,
 }) => {
   const [accountMenuOpen, setAccountMenuOpen] = React.useState(false);
@@ -392,6 +394,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
         <div className="text-[10px] text-center text-slate-400 dark:text-zinc-500 pt-0.5">
           Aoi Memos v{updateState.currentVersion}
+          {isPortable ? " · Portable" : ""}
         </div>
       </div>
     </aside>

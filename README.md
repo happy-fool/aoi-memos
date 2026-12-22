@@ -18,8 +18,9 @@
   - 系统托盘常驻、关闭最小化到托盘、单实例防重复打开
   - 全局快捷键 (`Alt + Shift + M`) 随时呼出并聚焦输入框
   - 可选开机静默自启动，浅色 / 深色 / 跟随系统主题
-- **GitHub 自动更新**：
-  - 基于 Tauri Updater + Minisign 签名校验，通过 GitHub Releases `latest.json` 一键检测、下载并重启更新。
+- **提供安装版 + 免安装便携版 (Portable)**：
+  - **安装版 (`*-setup.exe`)**：基于 Tauri Updater + Minisign 签名校验，通过 GitHub Releases `latest.json` 一键检测、下载并重启更新。
+  - **便携版 (`*-portable.zip`)**：解压即用，凭同目录 `portable.flag` 自动启用便携模式，所有配置、本地笔记与 WebView2 缓存均保存在同目录 `.\data\` 下（零 C 盘残留），同样支持在客户端内一键自动下载替换主程序并保留全部数据！
 
 ## 本地构建（使用 `D:\code\BuildTools` 工具链）
 
