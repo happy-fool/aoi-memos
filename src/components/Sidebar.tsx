@@ -1,6 +1,7 @@
 import React, { useMemo } from "react";
 import {
   Archive,
+  CalendarDays,
   CheckSquare,
   ChevronDown,
   Cloud,
@@ -8,6 +9,8 @@ import {
   Hash,
   HardDrive,
   Inbox,
+  MapPin,
+  Paperclip,
   Pin,
   Plus,
   RefreshCw,
@@ -18,7 +21,14 @@ import {
 import type { Memo, MemoAccount, UpdateInfoState } from "../types/memos";
 import { buildHeatmapGrid, toDateKey } from "../utils/date";
 
-export type NavFilter = "all" | "pinned" | "tasks" | "archived";
+export type NavFilter =
+  | "all"
+  | "calendar"
+  | "map"
+  | "attachments"
+  | "pinned"
+  | "tasks"
+  | "archived";
 
 interface SidebarProps {
   accounts: MemoAccount[];
@@ -67,6 +77,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
     const tagCounts: Record<string, number> = {};
     let pinnedCount = 0;
     let taskCount = 0;
+    let mapCount = 0;
+    let attachmentCount = 0;
 
     for (const m of allNormalMemos) {
       const key = toDateKey(m.createdAt);
@@ -75,6 +87,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
       if (/^[ \t]*(?:[-*+]|\d+\.)[ \t]+\[[ xX]\]/m.test(m.content)) {
         taskCount++;
       }
+      if (m.location && (m.location.latitude !== 0 || m.location.longitude !== 0)) {
+        mapCount++;
+      }
+      attachmentCount += m.attachments.length;
       for (const t of m.tags) {
         tagCounts[t] = (tagCounts[t] || 0) + 1;
       }
@@ -88,6 +104,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
       tagCount: sortedTags.length,
       pinnedCount,
       taskCount,
+      mapCount,
+      attachmentCount,
       dayCounts,
       sortedTags,
     };
@@ -274,10 +292,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
         </div>
 
-        {/* Navigation Filters */}
+        {/* Navigation Views & Filters */}
         <nav className="space-y-0.5">
           {[
             { id: "all" as const, label: "全部笔记", icon: Inbox, count: stats.total },
+            { id: "calendar" as const, label: "日历视图", icon: CalendarDays, count: undefined },
+            { id: "map" as const, label: "地图足迹", icon: MapPin, count: stats.mapCount },
+            { id: "attachments" as const, label: "附件库", icon: Paperclip, count: stats.attachmentCount },
             { id: "pinned" as const, label: "已置顶", icon: Pin, count: stats.pinnedCount },
             { id: "tasks" as const, label: "包含待办", icon: CheckSquare, count: stats.taskCount },
             { id: "archived" as const, label: "归档箱", icon: Archive, count: undefined },

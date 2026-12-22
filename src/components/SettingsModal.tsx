@@ -198,26 +198,36 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <div className="grid grid-cols-3 gap-2">
               {(
                 [
-                  { value: "system", label: "跟随系统", icon: Monitor },
-                  { value: "light", label: "浅色模式", icon: Sun },
-                  { value: "dark", label: "深色模式", icon: Moon },
-                ] as Array<{ value: ThemeMode; label: string; icon: React.FC<{ className?: string }> }>
+                  { value: "system", label: "跟随系统", icon: Monitor, swatch: "linear-gradient(135deg,#f8fafc 50%,#18181b 50%)" },
+                  { value: "light", label: "浅色模式", icon: Sun, swatch: "#f8fafc" },
+                  { value: "dark", label: "深色模式", icon: Moon, swatch: "#18181b" },
+                  { value: "paper", label: "Paper 暖纸", icon: Sun, swatch: "#f5f0e6" },
+                  { value: "gruvbox", label: "Gruvbox 深", icon: Moon, swatch: "#282828" },
+                  { value: "gruvbox-light", label: "Gruvbox 浅", icon: Sun, swatch: "#fbf1c7" },
+                ] as Array<{
+                  value: ThemeMode;
+                  label: string;
+                  icon: React.FC<{ className?: string }>;
+                  swatch: string;
+                }>
               ).map((item) => {
-                const Icon = item.icon;
                 const active = settings.theme === item.value;
                 return (
                   <button
                     key={item.value}
                     type="button"
                     onClick={() => onChangeSettings({ theme: item.value })}
-                    className={`flex items-center justify-center gap-2 py-2 rounded-xl border text-xs font-medium transition ${
+                    className={`flex items-center justify-center gap-2 py-2 px-2 rounded-xl border text-xs font-medium transition ${
                       active
                         ? "border-emerald-500 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300"
                         : "border-slate-200 dark:border-zinc-800 text-slate-600 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-800/60"
                     }`}
                   >
-                    <Icon className="w-3.5 h-3.5" />
-                    {item.label}
+                    <span
+                      className="w-3.5 h-3.5 rounded-full border border-slate-300 dark:border-zinc-600 shrink-0"
+                      style={{ background: item.swatch }}
+                    />
+                    <span className="truncate">{item.label}</span>
                   </button>
                 );
               })}

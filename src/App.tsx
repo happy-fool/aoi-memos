@@ -17,6 +17,7 @@ import type {
   Memo,
   MemoAccount,
   MemoAttachment,
+  MemoLocation,
   MemoVisibility,
   PersistedStore,
   RuntimeModeInfo,
@@ -48,6 +49,10 @@ import { MemoCard } from "./components/MemoCard";
 import { AccountModal } from "./components/AccountModal";
 import { SettingsModal } from "./components/SettingsModal";
 import { ImageLightbox } from "./components/ImageLightbox";
+import { CalendarView } from "./components/CalendarView";
+import { MapView } from "./components/MapView";
+import { AttachmentsView } from "./components/AttachmentsView";
+import { FocusEditorModal } from "./components/FocusEditorModal";
 
 export function App() {
   const [store, setStore] = useState<PersistedStore>(createInitialStore);
@@ -68,9 +73,20 @@ export function App() {
   const [lightboxImage, setLightboxImage] = useState<{ src: string; title: string } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
+  // Focus Editor Modal state (create or edit existing memo)
+  const [focusModal, setFocusModal] = useState<{
+    open: boolean;
+    mode: "create" | "edit";
+    memo?: Memo | null;
+    initialContent?: string;
+    initialVisibility?: MemoVisibility;
+    initialAttachments?: MemoAttachment[];
+    initialLocation?: MemoLocation | null;
+  }>({ open: false, mode: "create" });
+
   const [updateState, setUpdateState] = useState<UpdateInfoState>({
     status: "idle",
-    currentVersion: "0.1.1",
+    currentVersion: "0.2.0",
   });
   const [runtimeMode, setRuntimeMode] = useState<RuntimeModeInfo>({
     isPortable: false,
@@ -86,7 +102,7 @@ export function App() {
     setToast(msg);
     setTimeout(() => {
       setToast((curr) => (curr === msg ? null : curr));
-    }, 2600);
+    }, 3000);
   }, []);
 
   // Load persisted store once on startup
@@ -121,16 +137,21 @@ export function App() {
     return () => clearTimeout(timer);
   }, [store, hydrated]);
 
-  // Apply theme
+  // Apply Theme (system / light / dark / paper / gruvbox / gruvbox-light)
   useEffect(() => {
     const root = document.documentElement;
     const media = window.matchMedia("(prefers-color-scheme: dark)");
 
     const apply = () => {
-      const dark =
-        store.settings.theme === "dark" ||
-        (store.settings.theme === "system" && media.matches);
-      root.classList.toggle("dark", dark);
+      const t = store.settings.theme;
+      const isDark = t === "dark" || t === "gruvbox" || (t === "system" && media.matches);
+      root.classList.toggle("dark", isDark);
+
+      if (t === "paper" || t === "gruvbox" || t === "gruvbox-light") {
+        root.setAttribute("data-theme", t);
+      } else {
+        root.removeAttribute("data-theme");
+      }
     };
     apply();
     media.addEventListener("change", apply);
@@ -186,16 +207,19 @@ export function App() {
   }, [store.settings.globalShortcut, hydrated]);
 
   // Check for updates handler
-  const handleCheckUpdate = useCallback(async (silent = false) => {
-    setUpdateState((prev) => ({ ...prev, status: "checking", error: undefined }));
-    const result = await checkForAppUpdate();
-    setUpdateState(result);
-    if (result.status === "available") {
-      setDismissUpdateBanner(false);
-    } else if (!silent && result.status === "up-to-date") {
-      showToast(`当前已是最新版本 v${result.currentVersion}`);
-    }
-  }, [showToast]);
+  const handleCheckUpdate = useCallback(
+    async (silent = false) => {
+      setUpdateState((prev) => ({ ...prev, status: "checking", error: undefined }));
+      const result = await checkForAppUpdate();
+      setUpdateState(result);
+      if (result.status === "available") {
+        setDismissUpdateBanner(false);
+      } else if (!silent && result.status === "up-to-date") {
+        showToast(`当前已是最新版本 v${result.currentVersion}`);
+      }
+    },
+    [showToast]
+  );
 
   const handleInstallUpdate = useCallback(async () => {
     setUpdateState((prev) => ({ ...prev, status: "downloading", progress: 0, error: undefined }));
@@ -243,6 +267,7 @@ export function App() {
     }
 
     const unlistenQuick = listen("aoi:quick-capture", () => {
+      setNavFilter("all");
       setTimeout(() => composerRef.current?.focus(), 80);
     });
     const unlistenUpdate = listen("aoi:check-update", () => {
@@ -333,7 +358,8 @@ export function App() {
   const handleCreateMemo = async (
     content: string,
     visibility: MemoVisibility,
-    attachments: MemoAttachment[]
+    attachments: MemoAttachment[],
+    location?: MemoLocation | null
   ) => {
     if (activeAccount.type === "local") {
       const now = Date.now();
@@ -347,6 +373,7 @@ export function App() {
         updatedAt: now,
         tags: extractTags(content),
         attachments,
+        location: location || null,
       };
       setStore((prev) => ({
         ...prev,
@@ -357,15 +384,15 @@ export function App() {
       return;
     }
 
-    const created = await createRemoteMemo(activeAccount, content, visibility, attachments);
-    setRemoteMemos((prev) => [created, ...prev]);
+    const created = await createRemoteMemo(activeAccount, content, visibility, attachments, location);
+    setRemoteMemos((prev) => [created, ...prev.filter((m) => m.id !== created.id)]);
     setStore((prev) => ({ ...prev, draft: "" }));
     showToast("已同步发布到 Memos");
   };
 
   const handleUpdateMemo = async (
     memo: Memo,
-    patch: Partial<Pick<Memo, "content" | "visibility" | "pinned" | "state">>
+    patch: Partial<Pick<Memo, "content" | "visibility" | "pinned" | "state" | "attachments" | "location">>
   ) => {
     if (activeAccount.type === "local") {
       setStore((prev) => ({
@@ -381,22 +408,30 @@ export function App() {
             : m
         ),
       }));
+      showToast("已更新");
       return;
     }
 
-    const updated = await updateRemoteMemo(activeAccount, memo, patch);
-    if (patch.state === "ARCHIVED") {
-      setRemoteMemos((prev) => prev.filter((m) => m.id !== memo.id));
-      setRemoteArchivedMemos((prev) => [updated, ...prev.filter((m) => m.id !== memo.id)]);
-      showToast("已归档");
-    } else if (patch.state === "NORMAL") {
-      setRemoteArchivedMemos((prev) => prev.filter((m) => m.id !== memo.id));
-      setRemoteMemos((prev) => [updated, ...prev.filter((m) => m.id !== memo.id)]);
-      showToast("已恢复到笔记列表");
-    } else {
-      const replace = (list: Memo[]) => list.map((m) => (m.id === memo.id ? updated : m));
-      setRemoteMemos(replace);
-      setRemoteArchivedMemos(replace);
+    try {
+      const updated = await updateRemoteMemo(activeAccount, memo, patch);
+      if (patch.state === "ARCHIVED") {
+        setRemoteMemos((prev) => prev.filter((m) => m.id !== memo.id));
+        setRemoteArchivedMemos((prev) => [updated, ...prev.filter((m) => m.id !== memo.id)]);
+        showToast("已归档");
+      } else if (patch.state === "NORMAL") {
+        setRemoteArchivedMemos((prev) => prev.filter((m) => m.id !== memo.id));
+        setRemoteMemos((prev) => [updated, ...prev.filter((m) => m.id !== memo.id)]);
+        showToast("已恢复到笔记列表");
+      } else {
+        const replace = (list: Memo[]) => list.map((m) => (m.id === memo.id ? updated : m));
+        setRemoteMemos(replace);
+        setRemoteArchivedMemos(replace);
+        showToast("已同步更新");
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "同步更新失败";
+      showToast(msg);
+      throw err;
     }
   };
 
@@ -410,10 +445,35 @@ export function App() {
       return;
     }
 
-    await deleteRemoteMemo(activeAccount, memo);
-    setRemoteMemos((prev) => prev.filter((m) => m.id !== memo.id));
-    setRemoteArchivedMemos((prev) => prev.filter((m) => m.id !== memo.id));
-    showToast("已从服务器删除");
+    try {
+      await deleteRemoteMemo(activeAccount, memo);
+      setRemoteMemos((prev) => prev.filter((m) => m.id !== memo.id));
+      setRemoteArchivedMemos((prev) => prev.filter((m) => m.id !== memo.id));
+      showToast("已从服务器删除");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "删除笔记失败";
+      showToast(msg);
+      throw err;
+    }
+  };
+
+  const handleRemoveAttachmentFromMemo = async (memo: Memo, attachmentId: string) => {
+    const nextAttachments = memo.attachments.filter((a) => a.id !== attachmentId);
+    if (activeAccount.type === "local") {
+      setStore((prev) => ({
+        ...prev,
+        localMemos: prev.localMemos.map((m) =>
+          m.id === memo.id ? { ...m, attachments: nextAttachments, updatedAt: Date.now() } : m
+        ),
+      }));
+    } else {
+      setRemoteMemos((prev) =>
+        prev.map((m) => (m.id === memo.id ? { ...m, attachments: nextAttachments } : m))
+      );
+      setRemoteArchivedMemos((prev) =>
+        prev.map((m) => (m.id === memo.id ? { ...m, attachments: nextAttachments } : m))
+      );
+    }
   };
 
   const handleSaveAccount = (account: MemoAccount) => {
@@ -443,6 +503,9 @@ export function App() {
   };
 
   const activeFilterTitle = () => {
+    if (navFilter === "calendar") return "日历视图";
+    if (navFilter === "map") return "地图足迹";
+    if (navFilter === "attachments") return "附件库";
     if (selectedTag) return `#${selectedTag}`;
     if (selectedDate) return `${selectedDate} 的笔记`;
     switch (navFilter) {
@@ -456,6 +519,9 @@ export function App() {
         return "全部笔记";
     }
   };
+
+  const isSpecialView =
+    navFilter === "calendar" || navFilter === "map" || navFilter === "attachments";
 
   return (
     <div className="h-screen w-screen flex overflow-hidden bg-slate-50 dark:bg-zinc-950 text-slate-900 dark:text-zinc-100">
@@ -476,9 +542,15 @@ export function App() {
         navFilter={navFilter}
         onNavFilterChange={setNavFilter}
         selectedTag={selectedTag}
-        onSelectTag={setSelectedTag}
+        onSelectTag={(tag) => {
+          if (tag && isSpecialView) setNavFilter("all");
+          setSelectedTag(tag);
+        }}
         selectedDate={selectedDate}
-        onSelectDate={setSelectedDate}
+        onSelectDate={(date) => {
+          if (date && isSpecialView) setNavFilter("all");
+          setSelectedDate(date);
+        }}
         onRefresh={() => void refreshRemote()}
         isSyncing={isSyncing}
         updateState={updateState}
@@ -494,10 +566,12 @@ export function App() {
             <h1 className="text-base font-semibold text-slate-800 dark:text-zinc-100 truncate">
               {activeFilterTitle()}
             </h1>
-            <span className="text-xs px-2 py-0.5 rounded-full bg-slate-200/70 dark:bg-zinc-800 text-slate-500 dark:text-zinc-400">
-              {displayedMemos.length}
-            </span>
-            {(selectedTag || selectedDate) && (
+            {!isSpecialView && (
+              <span className="text-xs px-2 py-0.5 rounded-full bg-slate-200/70 dark:bg-zinc-800 text-slate-500 dark:text-zinc-400">
+                {displayedMemos.length}
+              </span>
+            )}
+            {!isSpecialView && (selectedTag || selectedDate) && (
               <button
                 onClick={() => {
                   setSelectedTag(null);
@@ -511,30 +585,32 @@ export function App() {
             )}
           </div>
 
-          <div className="relative w-64 max-w-[45%]">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              ref={searchRef}
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="搜索笔记 (Ctrl + K)"
-              className="w-full pl-8 pr-7 py-1.5 rounded-xl border border-slate-200/90 dark:border-zinc-800 bg-slate-100/70 dark:bg-zinc-900 text-xs text-slate-700 dark:text-zinc-200 placeholder:text-slate-400 focus:outline-none focus:bg-white dark:focus:bg-zinc-900 focus:border-emerald-500 transition"
-            />
-            {searchQuery && (
-              <button
-                onClick={() => setSearchQuery("")}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
+          {!isSpecialView && (
+            <div className="relative w-64 max-w-[45%]">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                ref={searchRef}
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="搜索笔记 (Ctrl + K)"
+                className="w-full pl-8 pr-7 py-1.5 rounded-xl border border-slate-200/90 dark:border-zinc-800 bg-slate-100/70 dark:bg-zinc-900 text-xs text-slate-700 dark:text-zinc-200 placeholder:text-slate-400 focus:outline-none focus:bg-white dark:focus:bg-zinc-900 focus:border-emerald-500 transition"
+              />
+              {searchQuery && (
+                <button
+                  onClick={() => setSearchQuery("")}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          )}
         </header>
 
         {/* Non-intrusive Auto-Update Banner */}
         {updateState.status === "available" && !dismissUpdateBanner && (
-          <div className="mx-6 mt-3 px-4 py-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-between gap-3 text-xs">
+          <div className="mx-6 mt-3 px-4 py-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-between gap-3 text-xs shrink-0">
             <div className="flex items-center gap-2 text-emerald-800 dark:text-emerald-200">
               <Download className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
               <span>
@@ -565,84 +641,174 @@ export function App() {
           </div>
         )}
 
-        {/* Scrollable Content Feed */}
-        <div className="flex-1 overflow-y-auto px-6 py-5">
-          <div className="max-w-3xl mx-auto space-y-5">
-            {/* Sync Error Banner */}
-            {syncError && (
-              <div className="rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/40 px-4 py-3 flex items-center justify-between gap-3 text-xs text-rose-700 dark:text-rose-300">
-                <div className="flex items-center gap-2">
-                  <AlertCircle className="w-4 h-4 shrink-0" />
-                  <span>{syncError}</span>
-                </div>
-                <button
-                  onClick={() => void refreshRemote()}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-zinc-900 border border-rose-200 dark:border-rose-800 hover:bg-rose-100/50 transition shrink-0"
-                >
-                  <RefreshCw className="w-3 h-3" />
-                  重试
-                </button>
+        {/* Main Content Switcher */}
+        <div className={`flex-1 overflow-y-auto px-6 py-5 ${navFilter === "map" ? "flex flex-col" : ""}`}>
+          {syncError && (
+            <div className="max-w-4xl mx-auto w-full mb-4 rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/40 px-4 py-3 flex items-center justify-between gap-3 text-xs text-rose-700 dark:text-rose-300">
+              <div className="flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{syncError}</span>
               </div>
-            )}
+              <button
+                onClick={() => void refreshRemote()}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-zinc-900 border border-rose-200 dark:border-rose-800 hover:bg-rose-100/50 transition shrink-0"
+              >
+                <RefreshCw className="w-3 h-3" />
+                重试
+              </button>
+            </div>
+          )}
 
-            {/* Composer (shown in non-archived views) */}
-            {navFilter !== "archived" && (
-              <MemoComposer
-                account={activeAccount}
-                value={store.draft}
-                onChange={(draft) => setStore((prev) => ({ ...prev, draft }))}
-                defaultVisibility={store.settings.defaultVisibility}
-                onSubmit={handleCreateMemo}
-                textareaRef={composerRef}
+          {navFilter === "calendar" ? (
+            <CalendarView
+              memos={allNormalMemos}
+              account={activeAccount}
+              fontSize={store.settings.fontSize}
+              onTagClick={(tag) => {
+                setNavFilter("all");
+                setSelectedTag(tag);
+              }}
+              onUpdate={handleUpdateMemo}
+              onDelete={handleDeleteMemo}
+              onPreviewImage={(src, title) => setLightboxImage({ src, title })}
+              onFocusMemo={(memo) =>
+                setFocusModal({
+                  open: true,
+                  mode: "edit",
+                  memo,
+                })
+              }
+            />
+          ) : navFilter === "map" ? (
+            <div className="max-w-5xl mx-auto w-full flex-1 flex flex-col">
+              <MapView
+                memos={allNormalMemos}
+                onFocusMemo={(memo) =>
+                  setFocusModal({
+                    open: true,
+                    mode: "edit",
+                    memo,
+                  })
+                }
               />
-            )}
+            </div>
+          ) : navFilter === "attachments" ? (
+            <AttachmentsView
+              account={activeAccount}
+              memos={[...allNormalMemos, ...allArchivedMemos]}
+              onPreviewImage={(src, title) => setLightboxImage({ src, title })}
+              onFocusMemo={(memo) =>
+                setFocusModal({
+                  open: true,
+                  mode: "edit",
+                  memo,
+                })
+              }
+              onRemoveLocalAttachment={handleRemoveAttachmentFromMemo}
+              onToast={showToast}
+            />
+          ) : (
+            <div className="max-w-3xl mx-auto space-y-5">
+              {/* Composer (shown in non-archived views) */}
+              {navFilter !== "archived" && (
+                <MemoComposer
+                  account={activeAccount}
+                  value={store.draft}
+                  onChange={(draft) => setStore((prev) => ({ ...prev, draft }))}
+                  defaultVisibility={store.settings.defaultVisibility}
+                  onSubmit={handleCreateMemo}
+                  onOpenFocusComposer={(draftState) =>
+                    setFocusModal({
+                      open: true,
+                      mode: "create",
+                      initialContent: draftState.content,
+                      initialVisibility: draftState.visibility,
+                      initialAttachments: draftState.attachments,
+                      initialLocation: draftState.location,
+                    })
+                  }
+                  textareaRef={composerRef}
+                />
+              )}
 
-            {/* Memo Feed */}
-            {isSyncing && displayedMemos.length === 0 ? (
-              <div className="py-16 flex flex-col items-center justify-center text-slate-400 dark:text-zinc-500 gap-2.5">
-                <Loader2 className="w-6 h-6 animate-spin text-emerald-500" />
-                <span className="text-xs">正在同步 Memos 笔记...</span>
-              </div>
-            ) : displayedMemos.length === 0 ? (
-              <div className="py-16 flex flex-col items-center justify-center text-center text-slate-400 dark:text-zinc-500 gap-2">
-                <Sparkles className="w-8 h-8 opacity-40 text-emerald-500" />
-                <div className="text-sm font-medium text-slate-600 dark:text-zinc-400">
-                  {searchQuery || selectedTag || selectedDate
-                    ? "没有找到符合筛选条件的笔记"
-                    : navFilter === "archived"
-                    ? "归档箱还是空的"
-                    : "写下你的第一条灵感吧"}
+              {/* Memo Feed */}
+              {isSyncing && displayedMemos.length === 0 ? (
+                <div className="py-16 flex flex-col items-center justify-center text-slate-400 dark:text-zinc-500 gap-2.5">
+                  <Loader2 className="w-6 h-6 animate-spin text-emerald-500" />
+                  <span className="text-xs">正在同步 Memos 笔记...</span>
                 </div>
-                <div className="text-xs">
-                  {store.settings.globalShortcut
-                    ? `随时按 ${store.settings.globalShortcut} 呼出窗口快速记录`
-                    : "支持 Markdown、待办清单、#标签与剪贴板贴图"}
+              ) : displayedMemos.length === 0 ? (
+                <div className="py-16 flex flex-col items-center justify-center text-center text-slate-400 dark:text-zinc-500 gap-2">
+                  <Sparkles className="w-8 h-8 opacity-40 text-emerald-500" />
+                  <div className="text-sm font-medium text-slate-600 dark:text-zinc-400">
+                    {searchQuery || selectedTag || selectedDate
+                      ? "没有找到符合筛选条件的笔记"
+                      : navFilter === "archived"
+                      ? "归档箱还是空的"
+                      : "写下你的第一条灵感吧"}
+                  </div>
+                  <div className="text-xs">
+                    {store.settings.globalShortcut
+                      ? `随时按 ${store.settings.globalShortcut} 呼出窗口快速记录`
+                      : "支持 Markdown、待办清单、#标签与剪贴板贴图"}
+                  </div>
                 </div>
-              </div>
-            ) : (
-              <div className="space-y-3 pb-10">
-                {displayedMemos.map((memo) => (
-                  <MemoCard
-                    key={memo.id}
-                    memo={memo}
-                    account={activeAccount}
-                    fontSize={store.settings.fontSize}
-                    onTagClick={(tag) => {
-                      if (navFilter === "archived") setNavFilter("all");
-                      setSelectedTag((curr) => (curr === tag ? null : tag));
-                    }}
-                    onUpdate={handleUpdateMemo}
-                    onDelete={handleDeleteMemo}
-                    onPreviewImage={(src, title) => setLightboxImage({ src, title })}
-                  />
-                ))}
-              </div>
-            )}
-          </div>
+              ) : (
+                <div className="space-y-3 pb-10">
+                  {displayedMemos.map((memo) => (
+                    <MemoCard
+                      key={memo.id}
+                      memo={memo}
+                      account={activeAccount}
+                      fontSize={store.settings.fontSize}
+                      onTagClick={(tag) => {
+                        if (navFilter === "archived") setNavFilter("all");
+                        setSelectedTag((curr) => (curr === tag ? null : tag));
+                      }}
+                      onUpdate={handleUpdateMemo}
+                      onDelete={handleDeleteMemo}
+                      onPreviewImage={(src, title) => setLightboxImage({ src, title })}
+                      onFocusMemo={(target) =>
+                        setFocusModal({
+                          open: true,
+                          mode: "edit",
+                          memo: target,
+                        })
+                      }
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </main>
 
       {/* Modals */}
+      <FocusEditorModal
+        open={focusModal.open}
+        mode={focusModal.mode}
+        account={activeAccount}
+        memo={focusModal.memo}
+        initialContent={focusModal.initialContent}
+        initialVisibility={focusModal.initialVisibility || store.settings.defaultVisibility}
+        initialAttachments={focusModal.initialAttachments}
+        initialLocation={focusModal.initialLocation}
+        onClose={() => setFocusModal((prev) => ({ ...prev, open: false }))}
+        onSave={async ({ content, visibility, attachments, location }) => {
+          if (focusModal.mode === "edit" && focusModal.memo) {
+            await handleUpdateMemo(focusModal.memo, {
+              content,
+              visibility,
+              attachments,
+              location,
+            });
+          } else {
+            await handleCreateMemo(content, visibility, attachments, location);
+          }
+        }}
+      />
+
       <AccountModal
         open={accountsOpen}
         onClose={() => setAccountsOpen(false)}

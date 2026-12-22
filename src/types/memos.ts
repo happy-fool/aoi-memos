@@ -4,6 +4,12 @@ export type MemoVisibility = "PRIVATE" | "PROTECTED" | "PUBLIC";
 
 export type MemoState = "NORMAL" | "ARCHIVED";
 
+export interface MemoLocation {
+  placeholder: string;
+  latitude: number;
+  longitude: number;
+}
+
 export interface MemoAttachment {
   id: string;
   name?: string; // e.g. "attachments/xxx" or "resources/xxx"
@@ -13,10 +19,14 @@ export interface MemoAttachment {
   externalLink?: string;
   dataUrl?: string; // for local mode or resolved authenticated preview
   remoteUrl?: string;
+  createdAt?: number;
+  memoId?: string;
 }
 
 export interface Memo {
   id: string;
+  uid?: string;
+  numericId?: string;
   resourceName?: string; // e.g. "memos/123"
   content: string;
   visibility: MemoVisibility;
@@ -26,6 +36,7 @@ export interface Memo {
   updatedAt: number; // epoch ms
   tags: string[];
   attachments: MemoAttachment[];
+  location?: MemoLocation | null;
 }
 
 export interface MemoAccount {
@@ -42,7 +53,7 @@ export interface MemoAccount {
   serverVersion?: string;
 }
 
-export type ThemeMode = "system" | "light" | "dark";
+export type ThemeMode = "system" | "light" | "dark" | "paper" | "gruvbox" | "gruvbox-light";
 
 export interface AppSettings {
   theme: ThemeMode;

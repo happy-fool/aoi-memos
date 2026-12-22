@@ -65,15 +65,21 @@ export const AccountModal: React.FC<AccountModalProps> = ({
     setTestResult(null);
   };
 
-  const buildDraftAccount = (): MemoAccount => ({
-    id: editingId || `remote-${Date.now()}`,
-    label: label.trim() || serverUrl.replace(/^https?:\/\//, "").split("/")[0] || "我的 Memos",
-    type: "remote",
-    serverUrl: normalizeServerUrl(serverUrl),
-    accessToken: accessToken.trim(),
-    apiFlavor,
-    allowInsecureTls,
-  });
+  const buildDraftAccount = (): MemoAccount => {
+    const existing = editingId ? accounts.find((a) => a.id === editingId) : undefined;
+    return {
+      id: editingId || `remote-${Date.now()}`,
+      label: label.trim() || serverUrl.replace(/^https?:\/\//, "").split("/")[0] || "我的 Memos",
+      type: "remote",
+      serverUrl: normalizeServerUrl(serverUrl),
+      accessToken: accessToken.trim(),
+      apiFlavor,
+      detectedFlavor: existing?.detectedFlavor,
+      username: existing?.username,
+      userId: existing?.userId,
+      allowInsecureTls,
+    };
+  };
 
   const handleTest = async () => {
     setTesting(true);

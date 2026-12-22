@@ -1,5 +1,103 @@
 @import "tailwindcss";
+@import "leaflet/dist/leaflet.css";
 @custom-variant dark (&:where(.dark, .dark *));
+
+/* =========================================================
+   Custom Color Themes (Paper / Gruvbox Dark / Gruvbox Light)
+   Tailwind v4 utilities reference --color-* variables directly,
+   so overriding them re-skins every component cohesively.
+   ========================================================= */
+
+/* Paper Theme (Warm Parchment / Cream Paper) */
+html[data-theme="paper"] {
+  --color-white: #fdfbf6;
+  --color-slate-50: #f5f0e6;
+  --color-slate-100: #ece4d5;
+  --color-slate-200: #dfd5c2;
+  --color-slate-300: #cfc2aa;
+  --color-slate-400: #8c7d6b;
+  --color-slate-500: #756756;
+  --color-slate-600: #5c4f41;
+  --color-slate-700: #463b2f;
+  --color-slate-800: #332a21;
+  --color-slate-900: #241d16;
+  --color-emerald-50: #eff5f0;
+  --color-emerald-100: #dcebe0;
+  --color-emerald-200: #bad8c2;
+  --color-emerald-300: #8dbca0;
+  --color-emerald-400: #5c9878;
+  --color-emerald-500: #3e785c;
+  --color-emerald-600: #31614a;
+  --color-emerald-700: #274f3c;
+  --color-emerald-800: #1f3f30;
+  --color-teal-600: #4b7365;
+}
+html[data-theme="paper"] body {
+  background-color: #f5f0e6;
+  color: #2c241b;
+  background-image: radial-gradient(rgba(140, 118, 88, 0.06) 1px, transparent 0);
+  background-size: 20px 20px;
+}
+
+/* Gruvbox Dark Theme (Authentic Gruvbox Medium Dark) */
+html[data-theme="gruvbox"] {
+  --color-zinc-950: #1d2021;
+  --color-zinc-900: #282828;
+  --color-zinc-800: #3c3836;
+  --color-zinc-700: #504945;
+  --color-zinc-600: #665c54;
+  --color-zinc-500: #928374;
+  --color-zinc-400: #a89984;
+  --color-zinc-300: #d5c4a1;
+  --color-zinc-200: #ebdbb2;
+  --color-zinc-100: #fbf1c7;
+  --color-emerald-950: #2a3324;
+  --color-emerald-900: #39472b;
+  --color-emerald-800: #4f6233;
+  --color-emerald-700: #687f35;
+  --color-emerald-600: #8f9e22;
+  --color-emerald-500: #98971a;
+  --color-emerald-400: #b8bb26;
+  --color-emerald-300: #d0d355;
+  --color-emerald-200: #e2e48a;
+  --color-teal-600: #689d6a;
+  --color-rose-500: #fb4934;
+  --color-rose-400: #fb4934;
+  --color-amber-600: #fabd2f;
+}
+html[data-theme="gruvbox"] body {
+  background-color: #1d2021;
+  color: #ebdbb2;
+}
+
+/* Gruvbox Light Theme (Authentic Gruvbox Light) */
+html[data-theme="gruvbox-light"] {
+  --color-white: #f9f5d7;
+  --color-slate-50: #fbf1c7;
+  --color-slate-100: #f2e5bc;
+  --color-slate-200: #d5c4a1;
+  --color-slate-300: #bdae93;
+  --color-slate-400: #7c6f64;
+  --color-slate-500: #665c54;
+  --color-slate-600: #504945;
+  --color-slate-700: #3c3836;
+  --color-slate-800: #282828;
+  --color-slate-900: #1d2021;
+  --color-emerald-50: #edf2dc;
+  --color-emerald-100: #dfe8c0;
+  --color-emerald-200: #c7d68d;
+  --color-emerald-300: #aebd5c;
+  --color-emerald-400: #98971a;
+  --color-emerald-500: #79740e;
+  --color-emerald-600: #635f0b;
+  --color-emerald-700: #4d4a08;
+  --color-emerald-800: #3a3806;
+  --color-teal-600: #427b58;
+}
+html[data-theme="gruvbox-light"] body {
+  background-color: #fbf1c7;
+  color: #3c3836;
+}
 
 @layer base {
   html,
@@ -93,18 +191,18 @@
   margin-top: 0.28rem;
   flex-shrink: 0;
   border-radius: 0.3rem;
-  border: 1.5px solid #94a3b8;
+  border: 1.5px solid var(--color-slate-400);
   background: transparent;
   cursor: pointer;
   position: relative;
   transition: all 0.15s ease;
 }
 .memo-task-checkbox:hover {
-  border-color: #10b981;
+  border-color: var(--color-emerald-500);
 }
 .memo-task-checkbox:checked {
-  background: #10b981;
-  border-color: #10b981;
+  background: var(--color-emerald-500);
+  border-color: var(--color-emerald-500);
 }
 .memo-task-checkbox:checked::after {
   content: "";
@@ -120,14 +218,14 @@
 .memo-markdown blockquote {
   margin: 0.55em 0;
   padding: 0.25em 0.85em;
-  border-left: 3px solid #10b981;
-  background: rgba(16, 185, 129, 0.06);
+  border-left: 3px solid var(--color-emerald-500);
+  background: color-mix(in srgb, var(--color-emerald-500) 8%, transparent);
   border-radius: 0 0.4rem 0.4rem 0;
-  color: #475569;
+  color: var(--color-slate-600);
 }
 .dark .memo-markdown blockquote {
-  background: rgba(16, 185, 129, 0.1);
-  color: #a1a1aa;
+  background: color-mix(in srgb, var(--color-emerald-400) 11%, transparent);
+  color: var(--color-zinc-400);
 }
 .memo-markdown code {
   font-family: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
@@ -137,15 +235,15 @@
   background: rgba(148, 163, 184, 0.18);
 }
 .dark .memo-markdown code {
-  background: rgba(63, 63, 70, 0.7);
+  background: color-mix(in srgb, var(--color-zinc-800) 85%, transparent);
 }
 .memo-markdown pre {
   margin: 0.65em 0;
   padding: 0.75em 0.95em;
   border-radius: 0.6rem;
   overflow-x: auto;
-  background: #0f172a;
-  color: #e2e8f0;
+  background: #1d2021;
+  color: #ebdbb2;
 }
 .memo-markdown pre code {
   background: transparent;
@@ -154,12 +252,12 @@
   font-size: 0.84em;
 }
 .memo-markdown a {
-  color: #059669;
+  color: var(--color-emerald-600);
   text-decoration: underline;
   text-underline-offset: 2px;
 }
 .dark .memo-markdown a {
-  color: #34d399;
+  color: var(--color-emerald-400);
 }
 .memo-markdown hr {
   margin: 0.75em 0;
@@ -190,18 +288,32 @@
   border-radius: 9999px;
   font-size: 0.86em;
   font-weight: 500;
-  color: #047857;
-  background: rgba(16, 185, 129, 0.12);
+  color: var(--color-emerald-700);
+  background: color-mix(in srgb, var(--color-emerald-500) 13%, transparent);
   cursor: pointer;
   transition: background 0.15s ease;
 }
 .memo-tag-chip:hover {
-  background: rgba(16, 185, 129, 0.24);
+  background: color-mix(in srgb, var(--color-emerald-500) 24%, transparent);
 }
 .dark .memo-tag-chip {
-  color: #34d399;
-  background: rgba(16, 185, 129, 0.16);
+  color: var(--color-emerald-300);
+  background: color-mix(in srgb, var(--color-emerald-400) 16%, transparent);
 }
 .dark .memo-tag-chip:hover {
-  background: rgba(16, 185, 129, 0.28);
+  background: color-mix(in srgb, var(--color-emerald-400) 28%, transparent);
+}
+
+/* Leaflet map refinements */
+.leaflet-container {
+  font-family: inherit;
+  z-index: 1;
+}
+.dark .leaflet-popup-content-wrapper,
+.dark .leaflet-popup-tip {
+  background: var(--color-zinc-900);
+  color: var(--color-zinc-100);
+}
+.leaflet-popup-content {
+  margin: 10px 12px;
 }

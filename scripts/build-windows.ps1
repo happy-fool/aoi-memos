@@ -36,7 +36,7 @@ if (-not $DebugBuild) {
     $ReleaseDir = Join-Path $ProjectRoot "src-tauri\target\release"
     $ExePath = Join-Path $ReleaseDir "aoi-memos.exe"
     $PortableRoot = Join-Path $ReleaseDir "bundle\portable"
-    $StagingDir = Join-Path $PortableRoot "Aoi-Memos-Portable"
+    $StagingDir = Join-Path $PortableRoot "_staging_${Version}"
     $ZipPath = Join-Path $PortableRoot "Aoi Memos_${Version}_x64-portable.zip"
 
     if (Test-Path $StagingDir) { Remove-Item -Recurse -Force $StagingDir }
@@ -69,6 +69,7 @@ Aoi Memos v$Version 便携版 (Portable)
     )
 
     Compress-Archive -Path "$StagingDir\*" -DestinationPath $ZipPath -CompressionLevel Optimal
+    Remove-Item -Recurse -Force $StagingDir
     Write-Host "[Aoi Memos] Portable bundle created: $ZipPath" -ForegroundColor Green
 }
 

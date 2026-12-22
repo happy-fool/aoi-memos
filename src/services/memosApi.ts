@@ -4,6 +4,7 @@ import type {
   Memo,
   MemoAccount,
   MemoAttachment,
+  MemoLocation,
   MemoState,
   MemoVisibility,
 } from "../types/memos";
@@ -16,6 +17,9 @@ interface BridgeResponse {
   body: string;
   contentType: string;
 }
+
+// Runtime flavor cache per account id so auto-detected flavor persists immediately across calls
+const runtimeFlavorCache = new Map<string, Exclude<ApiFlavor, "auto" | "local">>();
 
 export function normalizeServerUrl(url: string): string {
   return url.trim().replace(/\/+$/, "");
@@ -115,11 +119,23 @@ function normalizeState(raw: any): MemoState {
   return s === "ARCHIVED" ? "ARCHIVED" : "NORMAL";
 }
 
-function normalizeAttachment(raw: any, account: MemoAccount): MemoAttachment {
+function normalizeLocation(raw: any): MemoLocation | null {
+  if (!raw || typeof raw !== "object") return null;
+  const lat = Number(raw.latitude ?? raw.lat);
+  const lng = Number(raw.longitude ?? raw.lng ?? raw.lon);
+  const placeholder = String(raw.placeholder ?? raw.name ?? "").trim();
+  if (Number.isNaN(lat) || Number.isNaN(lng)) {
+    return placeholder ? { placeholder, latitude: 0, longitude: 0 } : null;
+  }
+  if (lat === 0 && lng === 0 && !placeholder) return null;
+  return { placeholder, latitude: lat, longitude: lng };
+}
+
+function normalizeAttachment(raw: any, account: MemoAccount, memoId?: string): MemoAttachment {
   const base = normalizeServerUrl(account.serverUrl);
-  const name = raw.name || "";
+  const name = typeof raw.name === "string" ? raw.name : "";
   const id = String(raw.id || raw.uid || name || Math.random().toString(36).slice(2));
-  const filename = raw.filename || raw.name?.split("/").pop() || "attachment";
+  const filename = raw.filename || name.split("/").pop() || "attachment";
   const mimeType = raw.type || raw.mimeType || "application/octet-stream";
 
   let remoteUrl = raw.externalLink || "";
@@ -131,6 +147,8 @@ function normalizeAttachment(raw: any, account: MemoAccount): MemoAttachment {
     remoteUrl = `${base}/o/r/${raw.id}`;
   }
 
+  const rawMemo = typeof raw.memo === "string" ? raw.memo : undefined;
+
   return {
     id,
     name: name || undefined,
@@ -139,14 +157,18 @@ function normalizeAttachment(raw: any, account: MemoAccount): MemoAttachment {
     size: typeof raw.size === "number" ? raw.size : Number(raw.size) || undefined,
     externalLink: raw.externalLink || undefined,
     remoteUrl,
+    createdAt: raw.createTime || raw.createdTs ? parseTimestamp(raw.createTime || raw.createdTs) : undefined,
+    memoId: memoId || rawMemo,
   };
 }
 
 function normalizeMemo(raw: any, account: MemoAccount): Memo {
   const resourceName: string | undefined =
     typeof raw.name === "string" && raw.name.includes("/") ? raw.name : undefined;
+  const uid = raw.uid ? String(raw.uid) : resourceName ? resourceName.split("/").pop() : undefined;
+  const numericId = raw.id !== undefined && raw.id !== null ? String(raw.id) : undefined;
   const id = String(
-    resourceName || raw.uid || raw.id || `memo-${Date.now()}-${Math.random().toString(36).slice(2)}`
+    resourceName || uid || numericId || `memo-${Date.now()}-${Math.random().toString(36).slice(2)}`
   );
   const content = String(raw.content || "");
   const rawAttachments = Array.isArray(raw.attachments)
@@ -165,6 +187,8 @@ function normalizeMemo(raw: any, account: MemoAccount): Memo {
 
   return {
     id,
+    uid,
+    numericId,
     resourceName,
     content,
     visibility: normalizeVisibility(raw.visibility),
@@ -173,18 +197,43 @@ function normalizeMemo(raw: any, account: MemoAccount): Memo {
     createdAt: parseTimestamp(raw.displayTime || raw.createTime || raw.createdTs),
     updatedAt: parseTimestamp(raw.updateTime || raw.updatedTs || raw.createTime || raw.createdTs),
     tags: mergedTags,
-    attachments: rawAttachments.map((a: any) => normalizeAttachment(a, account)),
+    attachments: rawAttachments.map((a: any) => normalizeAttachment(a, account, id)),
+    location: normalizeLocation(raw.location),
   };
 }
 
 function effectiveFlavor(account: MemoAccount): Exclude<ApiFlavor, "auto"> {
   if (account.type === "local") return "local";
   if (account.apiFlavor !== "auto") return account.apiFlavor;
-  return account.detectedFlavor || "v1";
+  return runtimeFlavorCache.get(account.id) || account.detectedFlavor || "v1";
 }
 
 function apiPrefix(flavor: Exclude<ApiFlavor, "auto">): string {
   return flavor === "v26" ? "/api" : "/api/v1";
+}
+
+function memoTargetCandidates(memo: Memo): string[] {
+  const set = new Set<string>();
+  if (memo.resourceName) {
+    set.add(memo.resourceName.startsWith("memos/") ? memo.resourceName : `memos/${memo.resourceName}`);
+  }
+  if (memo.uid) {
+    set.add(`memos/${memo.uid}`);
+  }
+  if (memo.numericId) {
+    set.add(`memos/${memo.numericId}`);
+  }
+  if (memo.id) {
+    set.add(memo.id.startsWith("memos/") ? memo.id : `memos/${memo.id}`);
+  }
+  return Array.from(set);
+}
+
+function attachmentRef(att: MemoAttachment, useResourcesPrefix = false): { name: string } {
+  if (att.name && att.name.includes("/")) {
+    return { name: att.name };
+  }
+  return { name: `${useResourcesPrefix ? "resources" : "attachments"}/${att.id}` };
 }
 
 export interface ConnectionTestResult {
@@ -212,11 +261,11 @@ export async function testConnection(account: MemoAccount): Promise<ConnectionTe
   for (const flavor of candidateFlavors) {
     try {
       if (flavor === "v26") {
-        // Memos v26+ (/api/auth/me or /api/memos)
         const me = await httpRequest(account, "/api/auth/me", { method: "GET", timeoutSecs: 10 });
         if (me.ok) {
           const data = parseJsonSafe(me.body);
           const user = data?.user || data;
+          runtimeFlavorCache.set(account.id, "v26");
           return {
             ok: true,
             detectedFlavor: "v26",
@@ -230,6 +279,7 @@ export async function testConnection(account: MemoAccount): Promise<ConnectionTe
           timeoutSecs: 10,
         });
         if (memosCheck.ok && parseJsonSafe(memosCheck.body)?.memos !== undefined) {
+          runtimeFlavorCache.set(account.id, "v26");
           return {
             ok: true,
             detectedFlavor: "v26",
@@ -241,7 +291,6 @@ export async function testConnection(account: MemoAccount): Promise<ConnectionTe
           lastError = "Access Token 无效或已过期 (HTTP 401)";
         }
       } else if (flavor === "v1") {
-        // Memos v0.22 - v0.31 (/api/v1/auth/sessions/current, /api/v1/auth/status, /api/v1/users/me)
         const authEndpoints: Array<{ path: string; method: string }> = [
           { path: "/api/v1/auth/me", method: "GET" },
           { path: "/api/v1/auth/sessions/current", method: "GET" },
@@ -253,6 +302,7 @@ export async function testConnection(account: MemoAccount): Promise<ConnectionTe
             const data = parseJsonSafe(r.body);
             const user = data?.user || data;
             if (user && (user.username || user.nickname || user.name || user.id)) {
+              runtimeFlavorCache.set(account.id, "v1");
               return {
                 ok: true,
                 detectedFlavor: "v1",
@@ -270,6 +320,7 @@ export async function testConnection(account: MemoAccount): Promise<ConnectionTe
           timeoutSecs: 10,
         });
         if (memosCheck.ok && parseJsonSafe(memosCheck.body)?.memos !== undefined) {
+          runtimeFlavorCache.set(account.id, "v1");
           return {
             ok: true,
             detectedFlavor: "v1",
@@ -283,6 +334,7 @@ export async function testConnection(account: MemoAccount): Promise<ConnectionTe
           timeoutSecs: 10,
         });
         if (r.ok && Array.isArray(parseJsonSafe(r.body))) {
+          runtimeFlavorCache.set(account.id, "legacy");
           return {
             ok: true,
             detectedFlavor: "legacy",
@@ -302,8 +354,21 @@ export async function testConnection(account: MemoAccount): Promise<ConnectionTe
   return { ok: false, message: lastError };
 }
 
+async function ensureFlavor(account: MemoAccount): Promise<Exclude<ApiFlavor, "auto">> {
+  if (account.type === "local") return "local";
+  if (account.apiFlavor !== "auto") return account.apiFlavor;
+  const cached = runtimeFlavorCache.get(account.id) || account.detectedFlavor;
+  if (cached && cached !== "local") return cached;
+  const probe = await testConnection(account);
+  if (probe.ok && probe.detectedFlavor && probe.detectedFlavor !== "local") {
+    runtimeFlavorCache.set(account.id, probe.detectedFlavor);
+    return probe.detectedFlavor;
+  }
+  return "v1";
+}
+
 export async function listRemoteMemos(account: MemoAccount, state: MemoState): Promise<Memo[]> {
-  const flavor = effectiveFlavor(account);
+  let flavor = await ensureFlavor(account);
 
   if (flavor === "legacy") {
     const res = await httpRequest(account, `/api/v1/memo?rowStatus=${state}&limit=200`);
@@ -312,12 +377,12 @@ export async function listRemoteMemos(account: MemoAccount, state: MemoState): P
     return (Array.isArray(arr) ? arr : []).map((m) => normalizeMemo(m, account));
   }
 
-  const prefix = apiPrefix(flavor);
-  const memos: Memo[] = [];
+  let prefix = apiPrefix(flavor);
+  const seen = new Map<string, Memo>();
   let pageToken = "";
   let guard = 0;
 
-  while (guard < 5) {
+  while (guard < 20) {
     guard++;
     const params = new URLSearchParams();
     params.set("pageSize", "100");
@@ -325,13 +390,35 @@ export async function listRemoteMemos(account: MemoAccount, state: MemoState): P
     if (pageToken) params.set("pageToken", pageToken);
 
     let res = await httpRequest(account, `${prefix}/memos?${params.toString()}`);
+
+    // If auto flavor hit 404/410, switch between /api and /api/v1 automatically
+    if (!res.ok && (res.status === 404 || res.status === 410) && guard === 1 && account.apiFlavor === "auto") {
+      const altFlavor: Exclude<ApiFlavor, "auto" | "local"> = flavor === "v26" ? "v1" : "v26";
+      const altPrefix = apiPrefix(altFlavor);
+      const altRes = await httpRequest(account, `${altPrefix}/memos?${params.toString()}`);
+      if (altRes.ok) {
+        flavor = altFlavor;
+        prefix = altPrefix;
+        runtimeFlavorCache.set(account.id, altFlavor);
+        res = altRes;
+      }
+    }
+
     if (!res.ok && res.status === 400) {
-      // Fallback for Memos versions that use filter/rowStatus instead of state
+      // Fallback for Memos v0.22-v0.23 using CEL filter row_status
       const fallbackParams = new URLSearchParams();
       fallbackParams.set("pageSize", "100");
       fallbackParams.set("filter", `row_status == "${state}"`);
       if (pageToken) fallbackParams.set("pageToken", pageToken);
       res = await httpRequest(account, `${prefix}/memos?${fallbackParams.toString()}`);
+    }
+
+    if (!res.ok && res.status === 400 && state === "NORMAL") {
+      // Fallback without state filter at all
+      const plainParams = new URLSearchParams();
+      plainParams.set("pageSize", "100");
+      if (pageToken) plainParams.set("pageToken", pageToken);
+      res = await httpRequest(account, `${prefix}/memos?${plainParams.toString()}`);
     }
 
     if (!res.ok) {
@@ -341,23 +428,127 @@ export async function listRemoteMemos(account: MemoAccount, state: MemoState): P
     const data = parseJsonSafe<any>(res.body);
     const list = Array.isArray(data?.memos) ? data.memos : [];
     for (const item of list) {
-      memos.push(normalizeMemo(item, account));
+      const normalized = normalizeMemo(item, account);
+      // Ensure client-side state consistency if server ignored query param
+      if (normalized.state === state) {
+        seen.set(normalized.id, normalized);
+      }
     }
 
-    pageToken = data?.nextPageToken || "";
-    if (!pageToken) break;
+    const nextToken = data?.nextPageToken || "";
+    if (!nextToken || nextToken === pageToken) break;
+    pageToken = nextToken;
   }
 
-  return memos;
+  return Array.from(seen.values());
+}
+
+export async function listRemoteAttachments(account: MemoAccount): Promise<MemoAttachment[]> {
+  const flavor = await ensureFlavor(account);
+  if (flavor === "legacy") {
+    const res = await httpRequest(account, "/api/v1/resource");
+    if (!res.ok) return [];
+    const arr = parseJsonSafe<any[]>(res.body);
+    return (Array.isArray(arr) ? arr : []).map((a) => normalizeAttachment(a, account));
+  }
+
+  const prefix = apiPrefix(flavor);
+  const endpoints = [`${prefix}/attachments?pageSize=200`, `${prefix}/resources?pageSize=200`];
+  for (const ep of endpoints) {
+    const res = await httpRequest(account, ep);
+    if (res.ok) {
+      const data = parseJsonSafe<any>(res.body);
+      const list = Array.isArray(data?.attachments)
+        ? data.attachments
+        : Array.isArray(data?.resources)
+        ? data.resources
+        : Array.isArray(data)
+        ? data
+        : [];
+      return list.map((a: any) => normalizeAttachment(a, account));
+    }
+  }
+  return [];
+}
+
+export async function deleteRemoteAttachment(
+  account: MemoAccount,
+  attachment: MemoAttachment
+): Promise<void> {
+  const flavor = await ensureFlavor(account);
+  if (flavor === "legacy") {
+    const res = await httpRequest(account, `/api/v1/resource/${attachment.id}`, { method: "DELETE" });
+    if (!res.ok) throw new Error(`删除附件失败 (HTTP ${res.status})`);
+    return;
+  }
+
+  const prefix = apiPrefix(flavor);
+  const paths: string[] = [];
+  if (attachment.name && attachment.name.includes("/")) {
+    paths.push(`${prefix}/${attachment.name}`);
+  }
+  paths.push(`${prefix}/attachments/${attachment.id}`);
+  paths.push(`${prefix}/resources/${attachment.id}`);
+
+  let lastErr = "删除附件失败";
+  for (const p of paths) {
+    const res = await httpRequest(account, p, { method: "DELETE" });
+    if (res.ok || res.status === 204) return;
+    lastErr = `HTTP ${res.status}: ${res.body.slice(0, 120)}`;
+  }
+  throw new Error(`删除附件失败 (${lastErr})`);
+}
+
+async function bindMemoAttachments(
+  account: MemoAccount,
+  prefix: string,
+  memoTarget: string,
+  attachments: MemoAttachment[]
+): Promise<boolean> {
+  // Try modern /attachments sub-endpoint first
+  const r1 = await httpRequest(account, `${prefix}/${memoTarget}/attachments`, {
+    method: "PATCH",
+    body: {
+      attachments: attachments.map((a) => attachmentRef(a, false)),
+    },
+  });
+  if (r1.ok) return true;
+
+  // Try v0.22-v0.24 /resources sub-endpoint
+  const r2 = await httpRequest(account, `${prefix}/${memoTarget}/resources`, {
+    method: "PATCH",
+    body: {
+      resources: attachments.map((a) => attachmentRef(a, true)),
+    },
+  });
+  if (r2.ok) return true;
+
+  // Try direct memo PATCH with updateMask=attachments or resources
+  const r3 = await httpRequest(account, `${prefix}/${memoTarget}?updateMask=attachments`, {
+    method: "PATCH",
+    body: {
+      attachments: attachments.map((a) => attachmentRef(a, false)),
+    },
+  });
+  if (r3.ok) return true;
+
+  const r4 = await httpRequest(account, `${prefix}/${memoTarget}?updateMask=resources`, {
+    method: "PATCH",
+    body: {
+      resources: attachments.map((a) => attachmentRef(a, true)),
+    },
+  });
+  return r4.ok;
 }
 
 export async function createRemoteMemo(
   account: MemoAccount,
   content: string,
   visibility: MemoVisibility,
-  attachments: MemoAttachment[] = []
+  attachments: MemoAttachment[] = [],
+  location?: MemoLocation | null
 ): Promise<Memo> {
-  const flavor = effectiveFlavor(account);
+  const flavor = await ensureFlavor(account);
 
   if (flavor === "legacy") {
     const body: Record<string, unknown> = { content, visibility };
@@ -370,18 +561,33 @@ export async function createRemoteMemo(
   }
 
   const prefix = apiPrefix(flavor);
-  const payload: Record<string, unknown> = {
-    content,
-    visibility,
-  };
-  if (attachments.length > 0) {
-    payload.attachments = attachments.map((a) => ({ name: a.name || `attachments/${a.id}` }));
-    payload.resources = attachments.map((a) => ({ name: a.name || `resources/${a.id}` }));
+  // IMPORTANT: Never send both `attachments` and `resources` together because protojson rejects unknown fields!
+  const baseBody: Record<string, unknown> = { content, visibility };
+  if (location && (location.placeholder || location.latitude !== 0 || location.longitude !== 0)) {
+    baseBody.location = location;
   }
 
-  let res = await httpRequest(account, `${prefix}/memos`, { method: "POST", body: payload });
-  if (!res.ok && attachments.length > 0 && res.status === 400) {
-    // Retry without attachments field then attach separately
+  let res: BridgeResponse;
+  if (attachments.length > 0) {
+    res = await httpRequest(account, `${prefix}/memos`, {
+      method: "POST",
+      body: { ...baseBody, attachments: attachments.map((a) => attachmentRef(a, false)) },
+    });
+    if (!res.ok && res.status === 400) {
+      res = await httpRequest(account, `${prefix}/memos`, {
+        method: "POST",
+        body: { ...baseBody, resources: attachments.map((a) => attachmentRef(a, true)) },
+      });
+    }
+    if (!res.ok && res.status === 400) {
+      res = await httpRequest(account, `${prefix}/memos`, { method: "POST", body: baseBody });
+    }
+  } else {
+    res = await httpRequest(account, `${prefix}/memos`, { method: "POST", body: baseBody });
+  }
+
+  // Retry without location if older Memos rejected unknown field "location"
+  if (!res.ok && res.status === 400 && baseBody.location) {
     res = await httpRequest(account, `${prefix}/memos`, {
       method: "POST",
       body: { content, visibility },
@@ -394,24 +600,16 @@ export async function createRemoteMemo(
 
   const created = normalizeMemo(parseJsonSafe(res.body) || { content, visibility }, account);
 
-  // If server ignored inline attachments, try binding via sub-resource endpoint
-  if (attachments.length > 0 && created.attachments.length === 0 && created.resourceName) {
-    const memoName = created.resourceName;
-    const attachTry = await httpRequest(account, `${prefix}/${memoName}/attachments`, {
-      method: "PATCH",
-      body: {
-        attachments: attachments.map((a) => ({ name: a.name || `attachments/${a.id}` })),
-      },
-    });
-    if (!attachTry.ok) {
-      await httpRequest(account, `${prefix}/${memoName}/resources`, {
-        method: "PATCH",
-        body: {
-          resources: attachments.map((a) => ({ name: a.name || `resources/${a.id}` })),
-        },
-      });
+  if (attachments.length > 0 && created.attachments.length === 0) {
+    const target = memoTargetCandidates(created)[0];
+    if (target) {
+      await bindMemoAttachments(account, prefix, target, attachments);
     }
     created.attachments = attachments;
+  }
+
+  if (location && !created.location) {
+    created.location = location;
   }
 
   return created;
@@ -420,9 +618,9 @@ export async function createRemoteMemo(
 export async function updateRemoteMemo(
   account: MemoAccount,
   memo: Memo,
-  patch: Partial<Pick<Memo, "content" | "visibility" | "pinned" | "state">>
+  patch: Partial<Pick<Memo, "content" | "visibility" | "pinned" | "state" | "attachments" | "location">>
 ): Promise<Memo> {
-  const flavor = effectiveFlavor(account);
+  const flavor = await ensureFlavor(account);
 
   if (flavor === "legacy") {
     const body: Record<string, unknown> = {};
@@ -430,8 +628,14 @@ export async function updateRemoteMemo(
     if (patch.visibility !== undefined) body.visibility = patch.visibility;
     if (patch.pinned !== undefined) body.pinned = patch.pinned;
     if (patch.state !== undefined) body.rowStatus = patch.state;
+    if (patch.attachments !== undefined) {
+      body.resourceIdList = patch.attachments
+        .map((a) => Number(a.id))
+        .filter((n) => !Number.isNaN(n));
+    }
 
-    const res = await httpRequest(account, `/api/v1/memo/${memo.id}`, {
+    const legacyId = memo.numericId || memo.id.replace(/^memos\//, "");
+    const res = await httpRequest(account, `/api/v1/memo/${legacyId}`, {
       method: "PATCH",
       body,
     });
@@ -440,9 +644,7 @@ export async function updateRemoteMemo(
   }
 
   const prefix = apiPrefix(flavor);
-  const memoPath = memo.resourceName
-    ? `${prefix}/${memo.resourceName}`
-    : `${prefix}/memos/${memo.id}`;
+  const memoTarget = memoTargetCandidates(memo)[0];
 
   const body: Record<string, unknown> = {};
   const mask: string[] = [];
@@ -460,25 +662,62 @@ export async function updateRemoteMemo(
     mask.push("pinned");
   }
   if (patch.state !== undefined) {
+    // Only send `state` first (protojson rejects unknown `rowStatus`)
     body.state = patch.state;
-    body.rowStatus = patch.state;
     mask.push("state");
   }
-
-  const query = mask.length > 0 ? `?updateMask=${mask.join(",")}` : "";
-  const res = await httpRequest(account, `${memoPath}${query}`, {
-    method: "PATCH",
-    body,
-  });
-
-  if (!res.ok) {
-    throw new Error(`更新失败 (HTTP ${res.status}): ${res.body.slice(0, 180)}`);
+  if (patch.location !== undefined) {
+    body.location = patch.location;
+    mask.push("location");
   }
 
-  const updated = parseJsonSafe(res.body);
-  if (updated && (updated.content !== undefined || updated.name)) {
-    return normalizeMemo(updated, account);
+  let updatedFromServer: Memo | null = null;
+
+  if (mask.length > 0) {
+    let res = await httpRequest(account, `${prefix}/${memoTarget}?updateMask=${mask.join(",")}`, {
+      method: "PATCH",
+      body,
+    });
+
+    // Fallback for older Memos v0.22-v0.23 that used `rowStatus` instead of `state`
+    if (!res.ok && res.status === 400 && patch.state !== undefined) {
+      const legacyBody = { ...body };
+      delete legacyBody.state;
+      legacyBody.rowStatus = patch.state;
+      const legacyMask = mask.map((m) => (m === "state" ? "row_status" : m));
+      res = await httpRequest(
+        account,
+        `${prefix}/${memoTarget}?updateMask=${legacyMask.join(",")}`,
+        { method: "PATCH", body: legacyBody }
+      );
+    }
+
+    if (!res.ok) {
+      throw new Error(`更新失败 (HTTP ${res.status}): ${res.body.slice(0, 180)}`);
+    }
+
+    const parsed = parseJsonSafe(res.body);
+    if (parsed && (parsed.content !== undefined || parsed.name)) {
+      updatedFromServer = normalizeMemo(parsed, account);
+    }
   }
+
+  // Update attachments separately via dedicated sub-endpoint / updateMask
+  if (patch.attachments !== undefined) {
+    const ok = await bindMemoAttachments(account, prefix, memoTarget, patch.attachments);
+    if (!ok) {
+      throw new Error("更新笔记附件关联失败，请检查服务器版本与权限");
+    }
+  }
+
+  if (updatedFromServer) {
+    return {
+      ...updatedFromServer,
+      attachments: patch.attachments !== undefined ? patch.attachments : updatedFromServer.attachments,
+      location: patch.location !== undefined ? patch.location : updatedFromServer.location,
+    };
+  }
+
   return {
     ...memo,
     ...patch,
@@ -488,20 +727,53 @@ export async function updateRemoteMemo(
 }
 
 export async function deleteRemoteMemo(account: MemoAccount, memo: Memo): Promise<void> {
-  const flavor = effectiveFlavor(account);
-  if (flavor === "legacy") {
-    const res = await httpRequest(account, `/api/v1/memo/${memo.id}`, { method: "DELETE" });
-    if (!res.ok) throw new Error(`删除失败 (HTTP ${res.status})`);
-    return;
+  const primaryFlavor = await ensureFlavor(account);
+
+  // Build ordered list of (prefix, target, query) candidates so deletion works reliably across every Memos version
+  const attempts: string[] = [];
+  const targets = memoTargetCandidates(memo);
+
+  if (primaryFlavor === "legacy") {
+    const legacyId = memo.numericId || memo.id.replace(/^memos\//, "");
+    attempts.push(`/api/v1/memo/${legacyId}`);
+  } else {
+    const primaryPrefix = apiPrefix(primaryFlavor);
+    const altPrefix = primaryFlavor === "v26" ? "/api/v1" : "/api";
+
+    for (const t of targets) {
+      // Modern Memos (v0.24 - v26+) supports ?force=true to delete memos that have comments/relations
+      attempts.push(`${primaryPrefix}/${t}?force=true`);
+      attempts.push(`${primaryPrefix}/${t}`);
+    }
+    if (account.apiFlavor === "auto") {
+      for (const t of targets) {
+        attempts.push(`${altPrefix}/${t}?force=true`);
+        attempts.push(`${altPrefix}/${t}`);
+      }
+    }
   }
 
-  const prefix = apiPrefix(flavor);
-  const memoPath = memo.resourceName
-    ? `${prefix}/${memo.resourceName}`
-    : `${prefix}/memos/${memo.id}`;
+  const seenUrls = new Set<string>();
+  let lastStatus = 0;
+  let lastBody = "";
 
-  const res = await httpRequest(account, memoPath, { method: "DELETE" });
-  if (!res.ok) throw new Error(`删除失败 (HTTP ${res.status}): ${res.body.slice(0, 160)}`);
+  for (const path of attempts) {
+    if (seenUrls.has(path)) continue;
+    seenUrls.add(path);
+
+    const res = await httpRequest(account, path, { method: "DELETE" });
+    if (res.ok || res.status === 204) {
+      return;
+    }
+    // 401/403 means auth error — stop immediately and report clearly
+    if (res.status === 401 || res.status === 403) {
+      throw new Error(`没有权限删除该笔记 (HTTP ${res.status})，请检查 Access Token 权限`);
+    }
+    lastStatus = res.status;
+    lastBody = res.body.slice(0, 180);
+  }
+
+  throw new Error(`删除笔记失败 (HTTP ${lastStatus}): ${lastBody || "服务器拒绝了删除请求"}`);
 }
 
 export async function fileToBase64(file: File): Promise<{ base64: string; dataUrl: string }> {
@@ -522,7 +794,7 @@ export async function uploadRemoteAttachment(
   account: MemoAccount,
   file: File
 ): Promise<MemoAttachment> {
-  const flavor = effectiveFlavor(account);
+  const flavor = await ensureFlavor(account);
   const { base64, dataUrl } = await fileToBase64(file);
   const mimeType = file.type || "application/octet-stream";
 
@@ -548,7 +820,6 @@ export async function uploadRemoteAttachment(
   }
 
   const prefix = apiPrefix(flavor);
-  // Modern Memos (v0.22–v26+) supports JSON base64 upload on /attachments or /resources
   const endpoints = [`${prefix}/attachments`, `${prefix}/resources`];
   let lastError = "上传失败";
 
@@ -573,7 +844,6 @@ export async function uploadRemoteAttachment(
     lastError = `HTTP ${res.status}: ${res.body.slice(0, 120)}`;
   }
 
-  // Fallback to multipart upload
   if (isTauriRuntime()) {
     const base = normalizeServerUrl(account.serverUrl);
     const res = await invoke<BridgeResponse>("memos_http_upload", {
