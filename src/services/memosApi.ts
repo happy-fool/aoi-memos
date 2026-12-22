@@ -9,6 +9,7 @@ import type {
   MemoVisibility,
 } from "../types/memos";
 import { extractTags } from "../utils/markdown";
+import { formatError } from "../utils/error";
 import { isTauriRuntime } from "./localStore";
 
 interface BridgeResponse {
@@ -16,6 +17,7 @@ interface BridgeResponse {
   ok: boolean;
   body: string;
   contentType: string;
+  finalUrl?: string;
 }
 
 // Runtime flavor cache per account id so auto-detected flavor persists immediately across calls
@@ -59,16 +61,20 @@ async function httpRequest(
   const bodyStr = options.body !== undefined ? JSON.stringify(options.body) : undefined;
 
   if (isTauriRuntime()) {
-    return invoke<BridgeResponse>("memos_http_request", {
-      payload: {
-        url,
-        method,
-        headers,
-        body: bodyStr,
-        allowInsecureTls: Boolean(account.allowInsecureTls),
-        timeoutSecs: options.timeoutSecs ?? 20,
-      },
-    });
+    try {
+      return await invoke<BridgeResponse>("memos_http_request", {
+        payload: {
+          url,
+          method,
+          headers,
+          body: bodyStr,
+          allowInsecureTls: Boolean(account.allowInsecureTls),
+          timeoutSecs: options.timeoutSecs ?? 20,
+        },
+      });
+    } catch (err) {
+      throw new Error(formatError(err, `请求失败 (${method} ${path})`));
+    }
   }
 
   const res = await fetch(url, {
@@ -81,6 +87,7 @@ async function httpRequest(
     ok: res.ok,
     body: await res.text(),
     contentType: res.headers.get("content-type") || "",
+    finalUrl: res.url,
   };
 }
 
@@ -504,41 +511,26 @@ async function bindMemoAttachments(
   prefix: string,
   memoTarget: string,
   attachments: MemoAttachment[]
-): Promise<boolean> {
-  // Try modern /attachments sub-endpoint first
-  const r1 = await httpRequest(account, `${prefix}/${memoTarget}/attachments`, {
-    method: "PATCH",
-    body: {
-      attachments: attachments.map((a) => attachmentRef(a, false)),
-    },
-  });
-  if (r1.ok) return true;
+): Promise<{ ok: boolean; error?: string }> {
+  const attRefs = attachments.map((a) => attachmentRef(a, false));
+  const resRefs = attachments.map((a) => attachmentRef(a, true));
 
-  // Try v0.22-v0.24 /resources sub-endpoint
-  const r2 = await httpRequest(account, `${prefix}/${memoTarget}/resources`, {
-    method: "PATCH",
-    body: {
-      resources: attachments.map((a) => attachmentRef(a, true)),
-    },
-  });
-  if (r2.ok) return true;
+  const tries: Array<{ path: string; body: Record<string, unknown> }> = [
+    { path: `${prefix}/${memoTarget}/attachments`, body: { name: memoTarget, attachments: attRefs } },
+    { path: `${prefix}/${memoTarget}/attachments`, body: { attachments: attRefs } },
+    { path: `${prefix}/${memoTarget}/resources`, body: { name: memoTarget, resources: resRefs } },
+    { path: `${prefix}/${memoTarget}/resources`, body: { resources: resRefs } },
+    { path: `${prefix}/${memoTarget}?updateMask=attachments`, body: { name: memoTarget, attachments: attRefs } },
+    { path: `${prefix}/${memoTarget}?updateMask=resources`, body: { name: memoTarget, resources: resRefs } },
+  ];
 
-  // Try direct memo PATCH with updateMask=attachments or resources
-  const r3 = await httpRequest(account, `${prefix}/${memoTarget}?updateMask=attachments`, {
-    method: "PATCH",
-    body: {
-      attachments: attachments.map((a) => attachmentRef(a, false)),
-    },
-  });
-  if (r3.ok) return true;
-
-  const r4 = await httpRequest(account, `${prefix}/${memoTarget}?updateMask=resources`, {
-    method: "PATCH",
-    body: {
-      resources: attachments.map((a) => attachmentRef(a, true)),
-    },
-  });
-  return r4.ok;
+  let lastErr = "";
+  for (const t of tries) {
+    const r = await httpRequest(account, t.path, { method: "PATCH", body: t.body });
+    if (r.ok) return { ok: true };
+    lastErr = `HTTP ${r.status}: ${r.body.slice(0, 120)}`;
+  }
+  return { ok: false, error: lastErr };
 }
 
 export async function createRemoteMemo(
@@ -643,70 +635,110 @@ export async function updateRemoteMemo(
     return normalizeMemo(parseJsonSafe(res.body) || { ...memo, ...patch }, account);
   }
 
-  const prefix = apiPrefix(flavor);
-  const memoTarget = memoTargetCandidates(memo)[0];
+  const primaryPrefix = apiPrefix(flavor);
+  const prefixes =
+    account.apiFlavor === "auto"
+      ? [primaryPrefix, primaryPrefix === "/api" ? "/api/v1" : "/api"]
+      : [primaryPrefix];
+  const targets = memoTargetCandidates(memo);
 
-  const body: Record<string, unknown> = {};
+  const baseBody: Record<string, unknown> = {};
   const mask: string[] = [];
 
   if (patch.content !== undefined) {
-    body.content = patch.content;
+    baseBody.content = patch.content;
     mask.push("content");
   }
   if (patch.visibility !== undefined) {
-    body.visibility = patch.visibility;
+    baseBody.visibility = patch.visibility;
     mask.push("visibility");
   }
   if (patch.pinned !== undefined) {
-    body.pinned = patch.pinned;
+    baseBody.pinned = patch.pinned;
     mask.push("pinned");
   }
   if (patch.state !== undefined) {
-    // Only send `state` first (protojson rejects unknown `rowStatus`)
-    body.state = patch.state;
+    baseBody.state = patch.state;
     mask.push("state");
   }
   if (patch.location !== undefined) {
-    body.location = patch.location;
+    baseBody.location = patch.location;
     mask.push("location");
   }
 
   let updatedFromServer: Memo | null = null;
+  let workingPrefix = primaryPrefix;
+  let workingTarget = targets[0];
 
   if (mask.length > 0) {
-    let res = await httpRequest(account, `${prefix}/${memoTarget}?updateMask=${mask.join(",")}`, {
-      method: "PATCH",
-      body,
-    });
+    let succeeded = false;
+    let lastErr = "";
 
-    // Fallback for older Memos v0.22-v0.23 that used `rowStatus` instead of `state`
-    if (!res.ok && res.status === 400 && patch.state !== undefined) {
-      const legacyBody = { ...body };
-      delete legacyBody.state;
-      legacyBody.rowStatus = patch.state;
-      const legacyMask = mask.map((m) => (m === "state" ? "row_status" : m));
-      res = await httpRequest(
-        account,
-        `${prefix}/${memoTarget}?updateMask=${legacyMask.join(",")}`,
-        { method: "PATCH", body: legacyBody }
-      );
+    outer: for (const pfx of prefixes) {
+      for (const target of targets) {
+        const bodyWithName = { name: target, ...baseBody };
+        const variants: Array<{ query: string; body: Record<string, unknown> }> = [
+          { query: `?updateMask=${mask.join(",")}`, body: bodyWithName },
+          { query: `?update_mask=${mask.join(",")}`, body: bodyWithName },
+        ];
+
+        // Fallback for older Memos v0.22-v0.23 using rowStatus instead of state
+        if (patch.state !== undefined) {
+          const legacyBody: Record<string, unknown> = { ...bodyWithName };
+          delete legacyBody.state;
+          legacyBody.rowStatus = patch.state;
+          const legacyMask = mask.map((m) => (m === "state" ? "row_status" : m));
+          variants.push({ query: `?updateMask=${legacyMask.join(",")}`, body: legacyBody });
+        }
+
+        // Fallback stripping location if older Memos rejects location field
+        if (patch.location !== undefined && mask.length > 1) {
+          const noLocBody: Record<string, unknown> = { ...bodyWithName };
+          delete noLocBody.location;
+          const noLocMask = mask.filter((m) => m !== "location");
+          variants.push({ query: `?updateMask=${noLocMask.join(",")}`, body: noLocBody });
+        }
+
+        for (const v of variants) {
+          const res = await httpRequest(account, `${pfx}/${target}${v.query}`, {
+            method: "PATCH",
+            body: v.body,
+          });
+          if (res.ok) {
+            workingPrefix = pfx;
+            workingTarget = target;
+            if (account.apiFlavor === "auto") {
+              runtimeFlavorCache.set(account.id, pfx === "/api" ? "v26" : "v1");
+            }
+            const parsed = parseJsonSafe(res.body);
+            if (parsed && (parsed.content !== undefined || parsed.name)) {
+              updatedFromServer = normalizeMemo(parsed, account);
+            }
+            succeeded = true;
+            break outer;
+          }
+          if (res.status === 401 || res.status === 403) {
+            throw new Error(`无权限编辑该笔记 (HTTP ${res.status}): ${res.body.slice(0, 140)}`);
+          }
+          lastErr = `PATCH ${pfx}/${target}${v.query} -> HTTP ${res.status}: ${res.body.slice(0, 160)}`;
+          // If 404/405/410, skip other query variants for this prefix/target and try next target/prefix
+          if (res.status === 404 || res.status === 405 || res.status === 410) {
+            break;
+          }
+        }
+      }
     }
 
-    if (!res.ok) {
-      throw new Error(`更新失败 (HTTP ${res.status}): ${res.body.slice(0, 180)}`);
-    }
-
-    const parsed = parseJsonSafe(res.body);
-    if (parsed && (parsed.content !== undefined || parsed.name)) {
-      updatedFromServer = normalizeMemo(parsed, account);
+    if (!succeeded) {
+      throw new Error(`同步更新失败 (${lastErr})`);
     }
   }
 
   // Update attachments separately via dedicated sub-endpoint / updateMask
   if (patch.attachments !== undefined) {
-    const ok = await bindMemoAttachments(account, prefix, memoTarget, patch.attachments);
-    if (!ok) {
-      throw new Error("更新笔记附件关联失败，请检查服务器版本与权限");
+    const bound = await bindMemoAttachments(account, workingPrefix, workingTarget, patch.attachments);
+    if (!bound.ok) {
+      throw new Error(`更新笔记附件关联失败 (${bound.error || "服务器不支持"})`);
     }
   }
 
@@ -740,20 +772,21 @@ export async function deleteRemoteMemo(account: MemoAccount, memo: Memo): Promis
     const primaryPrefix = apiPrefix(primaryFlavor);
     const altPrefix = primaryFlavor === "v26" ? "/api/v1" : "/api";
 
+    // Try plain DELETE first (compatible with all versions & WAFs), then ?force=true if comments exist
     for (const t of targets) {
-      // Modern Memos (v0.24 - v26+) supports ?force=true to delete memos that have comments/relations
-      attempts.push(`${primaryPrefix}/${t}?force=true`);
       attempts.push(`${primaryPrefix}/${t}`);
+      attempts.push(`${primaryPrefix}/${t}?force=true`);
     }
     if (account.apiFlavor === "auto") {
       for (const t of targets) {
-        attempts.push(`${altPrefix}/${t}?force=true`);
         attempts.push(`${altPrefix}/${t}`);
+        attempts.push(`${altPrefix}/${t}?force=true`);
       }
     }
   }
 
   const seenUrls = new Set<string>();
+  let lastAttempt = "";
   let lastStatus = 0;
   let lastBody = "";
 
@@ -765,15 +798,17 @@ export async function deleteRemoteMemo(account: MemoAccount, memo: Memo): Promis
     if (res.ok || res.status === 204) {
       return;
     }
-    // 401/403 means auth error — stop immediately and report clearly
     if (res.status === 401 || res.status === 403) {
-      throw new Error(`没有权限删除该笔记 (HTTP ${res.status})，请检查 Access Token 权限`);
+      throw new Error(`没有权限删除该笔记 (HTTP ${res.status}): ${res.body.slice(0, 140)}`);
     }
+    lastAttempt = path;
     lastStatus = res.status;
     lastBody = res.body.slice(0, 180);
   }
 
-  throw new Error(`删除笔记失败 (HTTP ${lastStatus}): ${lastBody || "服务器拒绝了删除请求"}`);
+  throw new Error(
+    `删除笔记失败 (DELETE ${lastAttempt} -> HTTP ${lastStatus}): ${lastBody || "服务器拒绝了删除请求"}`
+  );
 }
 
 export async function fileToBase64(file: File): Promise<{ base64: string; dataUrl: string }> {

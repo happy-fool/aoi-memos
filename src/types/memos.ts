@@ -63,6 +63,14 @@ export interface AppSettings {
   globalShortcut: string;
   launchAtStartup: boolean;
   fontSize: "sm" | "base" | "lg";
+  syncIntervalSecs: number; // 0 = manual only, otherwise poll interval in seconds
+  syncOnFocus: boolean;
+}
+
+export interface RemoteAccountCache {
+  normal: Memo[];
+  archived: Memo[];
+  syncedAt: number;
 }
 
 export interface PersistedStore {
@@ -70,6 +78,7 @@ export interface PersistedStore {
   accounts: MemoAccount[];
   activeAccountId: string;
   localMemos: Memo[];
+  remoteCache: Record<string, RemoteAccountCache>;
   draft: string;
   settings: AppSettings;
 }

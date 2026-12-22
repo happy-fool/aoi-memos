@@ -27,6 +27,7 @@ import type {
   MemoVisibility,
 } from "../types/memos";
 import { fileToBase64, uploadRemoteAttachment } from "../services/memosApi";
+import { formatError } from "../utils/error";
 import { renderMemoMarkdown } from "../utils/markdown";
 import { LocationPickerModal } from "./MapView";
 
@@ -154,7 +155,7 @@ export const FocusEditorModal: React.FC<FocusEditorModalProps> = ({
       }
       setAttachments((prev) => [...prev, ...uploaded]);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "上传附件失败");
+      setError(formatError(err, "上传附件失败"));
     } finally {
       setUploading(false);
     }
@@ -190,7 +191,7 @@ export const FocusEditorModal: React.FC<FocusEditorModalProps> = ({
       });
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "保存失败");
+      setError(formatError(err, "保存失败"));
     } finally {
       setSaving(false);
     }

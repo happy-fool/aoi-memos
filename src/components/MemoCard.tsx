@@ -28,6 +28,7 @@ import {
   uploadRemoteAttachment,
 } from "../services/memosApi";
 import { isTauriRuntime } from "../services/localStore";
+import { formatError } from "../utils/error";
 import { LocationPickerModal } from "./MapView";
 
 interface MemoCardProps {
@@ -163,7 +164,7 @@ export const MemoCard: React.FC<MemoCardProps> = ({
       }
       setEditAttachments((prev) => [...prev, ...uploaded]);
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : "上传附件失败");
+      setActionError(formatError(err, "上传附件失败"));
     } finally {
       setUploading(false);
     }
@@ -194,7 +195,7 @@ export const MemoCard: React.FC<MemoCardProps> = ({
         const nextContent = toggleCheckboxAtIndex(memo.content, idx);
         if (nextContent !== memo.content) {
           onUpdate(memo, { content: nextContent }).catch((err) => {
-            setActionError(err instanceof Error ? err.message : "同步待办状态失败");
+            setActionError(formatError(err, "同步待办状态失败"));
           });
         }
       }
@@ -242,7 +243,7 @@ export const MemoCard: React.FC<MemoCardProps> = ({
       await onUpdate(memo, patch);
       setEditing(false);
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : "保存修改失败");
+      setActionError(formatError(err, "保存修改失败"));
     } finally {
       setSaving(false);
     }
@@ -254,7 +255,7 @@ export const MemoCard: React.FC<MemoCardProps> = ({
     try {
       await onDelete(memo);
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : "删除失败");
+      setActionError(formatError(err, "删除失败"));
       setConfirmDelete(false);
     } finally {
       setDeleting(false);
@@ -314,7 +315,7 @@ export const MemoCard: React.FC<MemoCardProps> = ({
             <button
               onClick={() =>
                 onUpdate(memo, { pinned: !memo.pinned }).catch((err) =>
-                  setActionError(err instanceof Error ? err.message : "置顶操作失败")
+                  setActionError(formatError(err, "置顶操作失败"))
                 )
               }
               title={memo.pinned ? "取消置顶" : "置顶"}
@@ -345,7 +346,7 @@ export const MemoCard: React.FC<MemoCardProps> = ({
                 onUpdate(memo, {
                   state: memo.state === "ARCHIVED" ? "NORMAL" : "ARCHIVED",
                 }).catch((err) =>
-                  setActionError(err instanceof Error ? err.message : "归档操作失败")
+                  setActionError(formatError(err, "归档操作失败"))
                 )
               }
               title={memo.state === "ARCHIVED" ? "从归档恢复" : "归档"}
@@ -390,11 +391,21 @@ export const MemoCard: React.FC<MemoCardProps> = ({
 
         {/* Action Error Feedback */}
         {actionError && (
-          <div className="mb-2.5 px-3 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/50 border border-rose-200/70 dark:border-rose-900/60 text-xs text-rose-600 dark:text-rose-300 flex items-center justify-between gap-2">
-            <span>{actionError}</span>
-            <button onClick={() => setActionError(null)} className="shrink-0">
-              <X className="w-3.5 h-3.5" />
-            </button>
+          <div className="mb-2.5 px-3 py-2 rounded-lg bg-rose-50 dark:bg-rose-950/50 border border-rose-200/70 dark:border-rose-900/60 text-xs text-rose-600 dark:text-rose-300 flex items-start justify-between gap-2">
+            <span className="break-all select-text">{actionError}</span>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => void navigator.clipboard.writeText(actionError)}
+                title="复制错误信息"
+                className="p-0.5 hover:text-rose-800 dark:hover:text-rose-100"
+              >
+                <Copy className="w-3.5 h-3.5" />
+              </button>
+              <button onClick={() => setActionError(null)}>
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
         )}
 

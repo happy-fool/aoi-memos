@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import type { MemoAccount, MemoAttachment, MemoLocation, MemoVisibility } from "../types/memos";
 import { fileToBase64, uploadRemoteAttachment } from "../services/memosApi";
+import { formatError } from "../utils/error";
 import { LocationPickerModal } from "./MapView";
 
 interface MemoComposerProps {
@@ -119,7 +120,7 @@ export const MemoComposer: React.FC<MemoComposerProps> = ({
       }
       setAttachments((prev) => [...prev, ...uploaded]);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "上传附件失败");
+      setError(formatError(err, "上传附件失败"));
     } finally {
       setUploading(false);
     }
@@ -152,7 +153,7 @@ export const MemoComposer: React.FC<MemoComposerProps> = ({
       setAttachments([]);
       setLocation(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "发布失败");
+      setError(formatError(err, "发布失败"));
     } finally {
       setSubmitting(false);
     }

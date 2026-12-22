@@ -317,6 +317,41 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-zinc-200">
+                <RefreshCw className="w-3.5 h-3.5 text-emerald-500" />
+                后台自动同步频率
+              </div>
+              <select
+                value={settings.syncIntervalSecs}
+                onChange={(e) => onChangeSettings({ syncIntervalSecs: Number(e.target.value) })}
+                className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-950 text-xs"
+              >
+                <option value={15}>每 15 秒（准实时）</option>
+                <option value={30}>每 30 秒（推荐）</option>
+                <option value={60}>每 1 分钟</option>
+                <option value={300}>每 5 分钟</option>
+                <option value={0}>仅手动同步</option>
+              </select>
+            </div>
+
+            <label className="flex items-center justify-between cursor-pointer">
+              <div>
+                <div className="text-xs font-medium text-slate-700 dark:text-zinc-200">
+                  切回窗口时立即自动同步
+                </div>
+                <div className="text-[11px] text-slate-400 dark:text-zinc-500">
+                  在手机或网页端发完笔记，切回桌面端即可立刻看到更新
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={settings.syncOnFocus}
+                onChange={(e) => onChangeSettings({ syncOnFocus: e.target.checked })}
+                className="accent-emerald-500 w-4 h-4"
+              />
+            </label>
+
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-zinc-200">
                 <Keyboard className="w-3.5 h-3.5 text-emerald-500" />
                 全局快速呼出热键
               </div>

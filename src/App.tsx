@@ -42,6 +42,7 @@ import {
   getRuntimeModeInfo,
 } from "./services/updater";
 import { extractTags } from "./utils/markdown";
+import { formatError } from "./utils/error";
 import { toDateKey } from "./utils/date";
 import { Sidebar, type NavFilter } from "./components/Sidebar";
 import { MemoComposer } from "./components/MemoComposer";
@@ -62,6 +63,9 @@ export function App() {
   const [remoteArchivedMemos, setRemoteArchivedMemos] = useState<Memo[]>([]);
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
+  const isSyncingRef = useRef(false);
+  const lastSyncAttemptRef = useRef(0);
 
   const [navFilter, setNavFilter] = useState<NavFilter>("all");
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
@@ -86,7 +90,7 @@ export function App() {
 
   const [updateState, setUpdateState] = useState<UpdateInfoState>({
     status: "idle",
-    currentVersion: "0.2.0",
+    currentVersion: "0.2.1",
   });
   const [runtimeMode, setRuntimeMode] = useState<RuntimeModeInfo>({
     isPortable: false,
@@ -238,7 +242,7 @@ export function App() {
       setUpdateState((prev) => ({
         ...prev,
         status: "error",
-        error: err instanceof Error ? err.message : "自动更新下载失败",
+        error: formatError(err, "自动更新下载失败"),
       }));
     }
   }, []);
@@ -287,36 +291,113 @@ export function App() {
     [store.accounts, store.activeAccountId]
   );
 
-  // Sync remote account memos
-  const refreshRemote = useCallback(async () => {
-    if (!activeAccount || activeAccount.type !== "remote") {
-      setSyncError(null);
-      return;
-    }
-    setIsSyncing(true);
-    setSyncError(null);
-    try {
-      const [normal, archived] = await Promise.all([
-        listRemoteMemos(activeAccount, "NORMAL"),
-        listRemoteMemos(activeAccount, "ARCHIVED").catch(() => []),
-      ]);
-      setRemoteMemos(normal);
-      setRemoteArchivedMemos(archived);
-    } catch (err) {
-      setSyncError(err instanceof Error ? err.message : "同步 Memos 服务器失败");
-    } finally {
-      setIsSyncing(false);
-    }
-  }, [activeAccount]);
+  // Sync remote account memos (with local mirror cache & deduplicated in-flight guard)
+  const refreshRemote = useCallback(
+    async (opts?: { silent?: boolean }) => {
+      if (!activeAccount || activeAccount.type !== "remote") {
+        setSyncError(null);
+        return;
+      }
+      if (isSyncingRef.current) return;
+      isSyncingRef.current = true;
+      lastSyncAttemptRef.current = Date.now();
+      setIsSyncing(true);
+      if (!opts?.silent) setSyncError(null);
 
+      try {
+        const [normal, archived] = await Promise.all([
+          listRemoteMemos(activeAccount, "NORMAL"),
+          listRemoteMemos(activeAccount, "ARCHIVED").catch(() => []),
+        ]);
+        const syncedAt = Date.now();
+        setRemoteMemos(normal);
+        setRemoteArchivedMemos(archived);
+        setSyncError(null);
+        setLastSyncedAt(syncedAt);
+
+        // Save lightweight local mirror cache (strip large base64 dataUrl if any)
+        const stripDataUrl = (list: Memo[]) =>
+          list.map((m) => ({
+            ...m,
+            attachments: m.attachments.map(({ dataUrl: _omit, ...rest }) => rest),
+          }));
+        setStore((prev) => ({
+          ...prev,
+          remoteCache: {
+            ...prev.remoteCache,
+            [activeAccount.id]: {
+              normal: stripDataUrl(normal),
+              archived: stripDataUrl(archived),
+              syncedAt,
+            },
+          },
+        }));
+      } catch (err) {
+        setSyncError(formatError(err, "同步 Memos 服务器失败"));
+      } finally {
+        isSyncingRef.current = false;
+        setIsSyncing(false);
+      }
+    },
+    [activeAccount]
+  );
+
+  // Instant cache load on account switch, followed by fresh remote sync
   useEffect(() => {
     if (!hydrated) return;
     if (activeAccount?.type === "remote") {
-      void refreshRemote();
+      const cached = store.remoteCache?.[activeAccount.id];
+      if (cached) {
+        setRemoteMemos(cached.normal);
+        setRemoteArchivedMemos(cached.archived);
+        setLastSyncedAt(cached.syncedAt);
+      } else {
+        setRemoteMemos([]);
+        setRemoteArchivedMemos([]);
+        setLastSyncedAt(null);
+      }
+      void refreshRemote({ silent: Boolean(cached) });
     } else {
       setSyncError(null);
+      setLastSyncedAt(null);
     }
-  }, [activeAccount?.id, hydrated, refreshRemote]);
+  }, [activeAccount?.id, hydrated]);
+
+  // Background polling for near-real-time multi-device sync
+  useEffect(() => {
+    if (!hydrated || activeAccount?.type !== "remote") return;
+    const secs = store.settings.syncIntervalSecs;
+    if (!secs || secs <= 0) return;
+
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible" && navigator.onLine) {
+        void refreshRemote({ silent: true });
+      }
+    }, secs * 1000);
+
+    return () => clearInterval(timer);
+  }, [hydrated, activeAccount?.id, activeAccount?.type, store.settings.syncIntervalSecs, refreshRemote]);
+
+  // Instant sync when returning to window or reconnecting to network
+  useEffect(() => {
+    if (!hydrated || activeAccount?.type !== "remote" || !store.settings.syncOnFocus) return;
+
+    const triggerFocusSync = () => {
+      if (document.visibilityState !== "visible" || !navigator.onLine) return;
+      // Throttle to at most once every 4 seconds
+      if (Date.now() - lastSyncAttemptRef.current < 4000) return;
+      void refreshRemote({ silent: true });
+    };
+
+    window.addEventListener("focus", triggerFocusSync);
+    window.addEventListener("online", triggerFocusSync);
+    document.addEventListener("visibilitychange", triggerFocusSync);
+    return () => {
+      window.removeEventListener("focus", triggerFocusSync);
+      window.removeEventListener("online", triggerFocusSync);
+      document.removeEventListener("visibilitychange", triggerFocusSync);
+    };
+  }, [hydrated, activeAccount?.id, activeAccount?.type, store.settings.syncOnFocus, refreshRemote]);
 
   // Active memos based on local vs remote
   const allNormalMemos = useMemo(() => {
@@ -429,9 +510,9 @@ export function App() {
         showToast("已同步更新");
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "同步更新失败";
+      const msg = formatError(err, "同步更新失败");
       showToast(msg);
-      throw err;
+      throw new Error(msg);
     }
   };
 
@@ -451,9 +532,9 @@ export function App() {
       setRemoteArchivedMemos((prev) => prev.filter((m) => m.id !== memo.id));
       showToast("已从服务器删除");
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "删除笔记失败";
+      const msg = formatError(err, "删除笔记失败");
       showToast(msg);
-      throw err;
+      throw new Error(msg);
     }
   };
 
@@ -553,6 +634,8 @@ export function App() {
         }}
         onRefresh={() => void refreshRemote()}
         isSyncing={isSyncing}
+        lastSyncedAt={lastSyncedAt}
+        syncError={syncError}
         updateState={updateState}
         isPortable={runtimeMode.isPortable}
         onOpenUpdateSettings={() => setSettingsOpen(true)}
@@ -797,12 +880,22 @@ export function App() {
         onClose={() => setFocusModal((prev) => ({ ...prev, open: false }))}
         onSave={async ({ content, visibility, attachments, location }) => {
           if (focusModal.mode === "edit" && focusModal.memo) {
-            await handleUpdateMemo(focusModal.memo, {
+            const orig = focusModal.memo;
+            const patch: Partial<
+              Pick<Memo, "content" | "visibility" | "attachments" | "location">
+            > = {
               content,
               visibility,
-              attachments,
-              location,
-            });
+            };
+            const attachmentsChanged =
+              attachments.length !== orig.attachments.length ||
+              attachments.some((a, i) => a.id !== orig.attachments[i]?.id);
+            const locationChanged =
+              JSON.stringify(location || null) !== JSON.stringify(orig.location || null);
+            if (attachmentsChanged) patch.attachments = attachments;
+            if (locationChanged) patch.location = location;
+
+            await handleUpdateMemo(orig, patch);
           } else {
             await handleCreateMemo(content, visibility, attachments, location);
           }

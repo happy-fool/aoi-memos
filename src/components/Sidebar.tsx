@@ -46,6 +46,8 @@ interface SidebarProps {
   onSelectDate: (date: string | null) => void;
   onRefresh: () => void;
   isSyncing: boolean;
+  lastSyncedAt: number | null;
+  syncError: string | null;
   updateState: UpdateInfoState;
   isPortable: boolean;
   onOpenUpdateSettings: () => void;
@@ -66,6 +68,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSelectDate,
   onRefresh,
   isSyncing,
+  lastSyncedAt,
+  syncError,
   updateState,
   isPortable,
   onOpenUpdateSettings,
@@ -149,10 +153,32 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <div className="text-sm font-semibold truncate text-slate-800 dark:text-zinc-100">
                 {activeAccount.label}
               </div>
-              <div className="text-[11px] text-slate-500 dark:text-zinc-400 truncate">
-                {activeAccount.type === "local"
-                  ? "本地离线空间"
-                  : activeAccount.username || activeAccount.serverUrl.replace(/^https?:\/\//, "")}
+              <div className="text-[11px] text-slate-500 dark:text-zinc-400 truncate flex items-center gap-1.5">
+                {activeAccount.type === "remote" && (
+                  <span
+                    title={
+                      syncError
+                        ? `同步异常: ${syncError}`
+                        : isSyncing
+                        ? "正在同步..."
+                        : lastSyncedAt
+                        ? `上次同步: ${new Date(lastSyncedAt).toLocaleTimeString()}`
+                        : "等待同步"
+                    }
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                      syncError
+                        ? "bg-rose-500"
+                        : isSyncing
+                        ? "bg-amber-400 animate-pulse"
+                        : "bg-emerald-500"
+                    }`}
+                  />
+                )}
+                <span className="truncate">
+                  {activeAccount.type === "local"
+                    ? "本地离线空间"
+                    : activeAccount.username || activeAccount.serverUrl.replace(/^https?:\/\//, "")}
+                </span>
               </div>
             </div>
             <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />

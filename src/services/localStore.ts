@@ -12,6 +12,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   globalShortcut: "Alt+Shift+M",
   launchAtStartup: false,
   fontSize: "base",
+  syncIntervalSecs: 30,
+  syncOnFocus: true,
 };
 
 export function createInitialStore(): PersistedStore {
@@ -72,6 +74,7 @@ export function createInitialStore(): PersistedStore {
     accounts: [localAccount],
     activeAccountId: localAccount.id,
     localMemos: initialMemos,
+    remoteCache: {},
     draft: "",
     settings: { ...DEFAULT_SETTINGS },
   };
@@ -105,6 +108,8 @@ export async function loadPersistedStore(): Promise<PersistedStore> {
           : defaults.accounts,
       activeAccountId: parsed.activeAccountId || defaults.activeAccountId,
       localMemos: Array.isArray(parsed.localMemos) ? parsed.localMemos : defaults.localMemos,
+      remoteCache:
+        parsed.remoteCache && typeof parsed.remoteCache === "object" ? parsed.remoteCache : {},
       draft: typeof parsed.draft === "string" ? parsed.draft : "",
       settings: {
         ...DEFAULT_SETTINGS,

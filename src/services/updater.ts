@@ -38,10 +38,10 @@ export async function getCurrentAppVersion(): Promise<string> {
     try {
       return await getVersion();
     } catch {
-      return "0.2.0";
+      return "0.2.1";
     }
   }
-  return "0.2.0";
+  return "0.2.1";
 }
 
 async function checkGithubReleaseApi(

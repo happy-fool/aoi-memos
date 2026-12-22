@@ -20,6 +20,7 @@ import {
   resolveProtectedAsset,
 } from "../services/memosApi";
 import { isTauriRuntime } from "../services/localStore";
+import { formatError } from "../utils/error";
 import { formatRelativeTime } from "../utils/date";
 
 interface AttachmentsViewProps {
@@ -242,7 +243,7 @@ export const AttachmentsView: React.FC<AttachmentsViewProps> = ({
       }
       onToast("附件已删除");
     } catch (err) {
-      onToast(err instanceof Error ? err.message : "删除附件失败");
+      onToast(formatError(err, "删除附件失败"));
     }
   };
 

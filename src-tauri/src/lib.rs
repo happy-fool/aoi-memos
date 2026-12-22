@@ -1,12 +1,14 @@
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
-use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
+use reqwest::header::{HeaderMap, HeaderName, HeaderValue, LOCATION};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::error::Error as StdError;
 use std::fs;
 use std::io::{Cursor, Write};
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
 use std::time::Duration;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -42,6 +44,7 @@ struct HttpResponsePayload {
     ok: bool,
     body: String,
     content_type: String,
+    final_url: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -113,13 +116,47 @@ fn resolve_data_dir(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+static CLIENT_STRICT: OnceLock<reqwest::Client> = OnceLock::new();
+static CLIENT_INSECURE: OnceLock<reqwest::Client> = OnceLock::new();
+
+fn format_error_chain(err: &dyn StdError) -> String {
+    let mut parts = vec![err.to_string()];
+    let mut current = err.source();
+    while let Some(src) = current {
+        parts.push(src.to_string());
+        current = src.source();
+    }
+    parts.join(" -> ")
+}
+
+fn get_shared_client(allow_insecure_tls: bool) -> Result<&'static reqwest::Client, String> {
+    let cell = if allow_insecure_tls {
+        &CLIENT_INSECURE
+    } else {
+        &CLIENT_STRICT
+    };
+    if let Some(c) = cell.get() {
+        return Ok(c);
+    }
+    let built = reqwest::Client::builder()
+        .danger_accept_invalid_certs(allow_insecure_tls)
+        // Handle redirects manually so PATCH/DELETE preserve method, body, and Authorization on same-host redirects (e.g., http -> https)
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(12))
+        .user_agent(format!("AoiMemos/{}", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|e| format!("创建 HTTP 客户端失败: {}", format_error_chain(&e)))?;
+    let _ = cell.set(built);
+    cell.get().ok_or_else(|| "HTTP 客户端初始化失败".to_string())
+}
+
 fn build_client(allow_insecure_tls: bool, timeout_secs: u64) -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .danger_accept_invalid_certs(allow_insecure_tls)
         .timeout(Duration::from_secs(timeout_secs))
         .user_agent(format!("AoiMemos/{}", env!("CARGO_PKG_VERSION")))
         .build()
-        .map_err(|e| format!("Failed to create HTTP client: {e}"))
+        .map_err(|e| format!("Failed to create HTTP client: {}", format_error_chain(&e)))
 }
 
 fn parse_headers(headers: Option<HashMap<String, String>>) -> Result<HeaderMap, String> {
@@ -167,43 +204,72 @@ fn open_data_dir(app: AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 async fn memos_http_request(payload: HttpRequestPayload) -> Result<HttpResponsePayload, String> {
-    let client = build_client(
-        payload.allow_insecure_tls.unwrap_or(false),
-        payload.timeout_secs.unwrap_or(20),
-    )?;
+    let client = get_shared_client(payload.allow_insecure_tls.unwrap_or(false))?;
     let method = reqwest::Method::from_bytes(payload.method.to_uppercase().as_bytes())
-        .map_err(|e| format!("Invalid HTTP method: {e}"))?;
-    let header_map = parse_headers(payload.headers)?;
+        .map_err(|e| format!("无效的 HTTP 方法: {e}"))?;
+    let base_headers = parse_headers(payload.headers)?;
+    let timeout = Duration::from_secs(payload.timeout_secs.unwrap_or(20));
+    let body_opt = payload.body;
 
-    let mut req = client.request(method, &payload.url).headers(header_map);
-    if let Some(body) = payload.body {
-        req = req.body(body);
+    let mut current_url = reqwest::Url::parse(&payload.url)
+        .map_err(|e| format!("无效的请求地址 '{}': {e}", payload.url))?;
+
+    for hop in 0..=5 {
+        let mut req = client
+            .request(method.clone(), current_url.clone())
+            .headers(base_headers.clone())
+            .timeout(timeout);
+        if let Some(ref b) = body_opt {
+            req = req.body(b.clone());
+        }
+
+        let resp = req.send().await.map_err(|e| {
+            format!(
+                "网络请求失败 ({} {}): {}",
+                method,
+                current_url,
+                format_error_chain(&e)
+            )
+        })?;
+
+        let status = resp.status();
+        // Follow 301/302/303/307/308 redirects while preserving method, body, and Authorization for same-host redirects
+        if matches!(status.as_u16(), 301 | 302 | 303 | 307 | 308) && hop < 5 {
+            if let Some(loc_val) = resp.headers().get(LOCATION).and_then(|v| v.to_str().ok()) {
+                if let Ok(next_url) = current_url.join(loc_val) {
+                    let same_host = current_url.host_str() == next_url.host_str();
+                    if same_host {
+                        current_url = next_url;
+                        continue;
+                    }
+                }
+            }
+        }
+
+        let status_code = status.as_u16();
+        let ok = status.is_success();
+        let final_url = resp.url().to_string();
+        let content_type = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_string();
+        let body = resp
+            .text()
+            .await
+            .map_err(|e| format!("读取响应体失败: {}", format_error_chain(&e)))?;
+
+        return Ok(HttpResponsePayload {
+            status: status_code,
+            ok,
+            body,
+            content_type,
+            final_url,
+        });
     }
 
-    let resp = req
-        .send()
-        .await
-        .map_err(|e| format!("Network request failed: {e}"))?;
-
-    let status = resp.status().as_u16();
-    let ok = resp.status().is_success();
-    let content_type = resp
-        .headers()
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("")
-        .to_string();
-    let body = resp
-        .text()
-        .await
-        .map_err(|e| format!("Failed to read response body: {e}"))?;
-
-    Ok(HttpResponsePayload {
-        status,
-        ok,
-        body,
-        content_type,
-    })
+    Err(format!("重定向次数过多 ({} {})", method, current_url))
 }
 
 #[tauri::command]
@@ -239,6 +305,7 @@ async fn memos_http_upload(payload: HttpUploadPayload) -> Result<HttpResponsePay
         .and_then(|v| v.to_str().ok())
         .unwrap_or("")
         .to_string();
+    let final_url = resp.url().to_string();
     let body = resp
         .text()
         .await
@@ -249,6 +316,7 @@ async fn memos_http_upload(payload: HttpUploadPayload) -> Result<HttpResponsePay
         ok,
         body,
         content_type,
+        final_url,
     })
 }
 
