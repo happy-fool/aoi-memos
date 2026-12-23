@@ -10,10 +10,9 @@ import {
   Paperclip,
   RefreshCw,
   Search,
-  Trash2,
 } from "lucide-react";
 import type { Memo, MemoAccount, MemoAttachment } from "../types/memos";
-import { ConfirmModal } from "./ConfirmModal";
+import { InlineDeleteButton } from "./InlineDeleteButton";
 import {
   deleteRemoteAttachment,
   listRemoteAttachments,
@@ -45,9 +44,9 @@ const ResolvedImageCard: React.FC<{
   parentMemo?: Memo;
   onPreview: (src: string, title: string) => void;
   onFocusMemo: (memo: Memo) => void;
-  onRequestDelete: () => void;
+  onDelete: () => Promise<void>;
   onCopyUrl: () => void;
-}> = ({ attachment, account, parentMemo, onPreview, onFocusMemo, onRequestDelete, onCopyUrl }) => {
+}> = ({ attachment, account, parentMemo, onPreview, onFocusMemo, onDelete, onCopyUrl }) => {
   const [src, setSrc] = useState<string | null>(attachment.dataUrl || attachment.remoteUrl || null);
 
   useEffect(() => {
@@ -113,14 +112,12 @@ const ResolvedImageCard: React.FC<{
               <Copy className="w-3.5 h-3.5" />
             </button>
           )}
-          <button
-            type="button"
-            onClick={onRequestDelete}
+          <InlineDeleteButton
+            onConfirm={onDelete}
             title="删除附件"
-            className="p-1 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-          </button>
+            confirmText="确认"
+            compact
+          />
         </div>
       </div>
     </div>
@@ -140,8 +137,6 @@ export const AttachmentsView: React.FC<AttachmentsViewProps> = ({
   const [filterType, setFilterType] = useState<"all" | "images" | "files">("all");
   const [query, setQuery] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [pendingDelete, setPendingDelete] = useState<MemoAttachment | null>(null);
-  const [deleting, setDeleting] = useState(false);
 
   const fetchAttachments = async () => {
     if (account.type !== "remote") {
@@ -323,7 +318,7 @@ export const AttachmentsView: React.FC<AttachmentsViewProps> = ({
                       parentMemo={memoLookup.get(key)}
                       onPreview={onPreviewImage}
                       onFocusMemo={onFocusMemo}
-                      onRequestDelete={() => setPendingDelete(att)}
+                      onDelete={() => handleDelete(att)}
                       onCopyUrl={() => void handleCopy(att)}
                     />
                   );
@@ -401,14 +396,11 @@ export const AttachmentsView: React.FC<AttachmentsViewProps> = ({
                             </button>
                           </>
                         )}
-                        <button
-                          type="button"
-                          onClick={() => setPendingDelete(att)}
+                        <InlineDeleteButton
+                          onConfirm={() => handleDelete(att)}
                           title="删除附件"
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                          confirmText="确认删除"
+                        />
                       </div>
                     </div>
                   );
@@ -418,26 +410,6 @@ export const AttachmentsView: React.FC<AttachmentsViewProps> = ({
           )}
         </div>
       )}
-
-      <ConfirmModal
-        open={Boolean(pendingDelete)}
-        title="删除这个附件？"
-        description="删除后附件将无法恢复，确定要继续吗？"
-        preview={pendingDelete?.filename}
-        confirmLabel="删除"
-        loading={deleting}
-        onCancel={() => setPendingDelete(null)}
-        onConfirm={async () => {
-          if (!pendingDelete) return;
-          setDeleting(true);
-          try {
-            await handleDelete(pendingDelete);
-            setPendingDelete(null);
-          } finally {
-            setDeleting(false);
-          }
-        }}
-      />
     </div>
   );
 };

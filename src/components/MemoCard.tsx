@@ -15,7 +15,6 @@ import {
   Paperclip,
   Pin,
   PinOff,
-  Trash2,
   Users,
   X,
 } from "lucide-react";
@@ -30,7 +29,7 @@ import {
 import { isTauriRuntime } from "../services/localStore";
 import { formatError } from "../utils/error";
 import { LocationPickerModal } from "./MapView";
-import { ConfirmModal } from "./ConfirmModal";
+import { InlineDeleteButton } from "./InlineDeleteButton";
 
 interface MemoCardProps {
   memo: Memo;
@@ -122,9 +121,7 @@ export const MemoCard: React.FC<MemoCardProps> = ({
   const [locationPickerOpen, setLocationPickerOpen] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [deleting, setDeleting] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [confirmDelete, setConfirmDelete] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const html = useMemo(() => renderMemoMarkdown(memo.content), [memo.content]);
@@ -251,15 +248,11 @@ export const MemoCard: React.FC<MemoCardProps> = ({
   };
 
   const handleConfirmDelete = async () => {
-    setDeleting(true);
     setActionError(null);
     try {
       await onDelete(memo);
     } catch (err) {
       setActionError(formatError(err, "删除失败"));
-      setConfirmDelete(false);
-    } finally {
-      setDeleting(false);
     }
   };
 
@@ -360,13 +353,11 @@ export const MemoCard: React.FC<MemoCardProps> = ({
               )}
             </button>
 
-            <button
-              onClick={() => setConfirmDelete(true)}
-              title="删除"
-              className="p-1.5 rounded-lg text-slate-500 dark:text-zinc-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-            </button>
+            <InlineDeleteButton
+              onConfirm={handleConfirmDelete}
+              title="删除笔记"
+              confirmText="确认删除"
+            />
           </div>
         </div>
 
@@ -586,21 +577,6 @@ export const MemoCard: React.FC<MemoCardProps> = ({
         initialLocation={editLocation}
         onClose={() => setLocationPickerOpen(false)}
         onConfirm={(loc) => setEditLocation(loc)}
-      />
-
-      <ConfirmModal
-        open={confirmDelete}
-        title="删除这条笔记？"
-        description={
-          account.type === "remote"
-            ? "删除后将从 Memos 服务器永久移除，无法恢复。"
-            : "删除后将从本地空间永久移除，无法恢复。"
-        }
-        preview={memo.content.trim().slice(0, 120)}
-        confirmLabel="删除"
-        loading={deleting}
-        onCancel={() => setConfirmDelete(false)}
-        onConfirm={handleConfirmDelete}
       />
     </>
   );
