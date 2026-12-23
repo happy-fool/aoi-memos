@@ -1,6 +1,6 @@
 [package]
 name = "aoi-memos"
-version = "0.2.1"
+version = "0.2.2"
 description = "Aoi Memos - Native Windows desktop client for Memos"
 authors = ["happy-fool"]
 edition = "2021"

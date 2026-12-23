@@ -90,7 +90,7 @@ export function App() {
 
   const [updateState, setUpdateState] = useState<UpdateInfoState>({
     status: "idle",
-    currentVersion: "0.2.1",
+    currentVersion: "0.2.2",
   });
   const [runtimeMode, setRuntimeMode] = useState<RuntimeModeInfo>({
     isPortable: false,

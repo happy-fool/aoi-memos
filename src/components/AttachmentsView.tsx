@@ -11,9 +11,9 @@ import {
   RefreshCw,
   Search,
   Trash2,
-  X,
 } from "lucide-react";
 import type { Memo, MemoAccount, MemoAttachment } from "../types/memos";
+import { ConfirmModal } from "./ConfirmModal";
 import {
   deleteRemoteAttachment,
   listRemoteAttachments,
@@ -45,11 +45,10 @@ const ResolvedImageCard: React.FC<{
   parentMemo?: Memo;
   onPreview: (src: string, title: string) => void;
   onFocusMemo: (memo: Memo) => void;
-  onDelete: () => Promise<void>;
+  onRequestDelete: () => void;
   onCopyUrl: () => void;
-}> = ({ attachment, account, parentMemo, onPreview, onFocusMemo, onDelete, onCopyUrl }) => {
+}> = ({ attachment, account, parentMemo, onPreview, onFocusMemo, onRequestDelete, onCopyUrl }) => {
   const [src, setSrc] = useState<string | null>(attachment.dataUrl || attachment.remoteUrl || null);
-  const [confirming, setConfirming] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -114,36 +113,14 @@ const ResolvedImageCard: React.FC<{
               <Copy className="w-3.5 h-3.5" />
             </button>
           )}
-          {confirming ? (
-            <div className="flex items-center gap-1 bg-rose-50 dark:bg-rose-950/50 px-1.5 py-0.5 rounded-lg">
-              <button
-                type="button"
-                onClick={() => {
-                  setConfirming(false);
-                  void onDelete();
-                }}
-                className="text-[10px] font-medium text-rose-600 dark:text-rose-300"
-              >
-                删
-              </button>
-              <button
-                type="button"
-                onClick={() => setConfirming(false)}
-                className="text-slate-400"
-              >
-                <X className="w-3 h-3" />
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setConfirming(true)}
-              title="删除附件"
-              className="p-1 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={onRequestDelete}
+            title="删除附件"
+            className="p-1 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+          </button>
         </div>
       </div>
     </div>
@@ -163,6 +140,8 @@ export const AttachmentsView: React.FC<AttachmentsViewProps> = ({
   const [filterType, setFilterType] = useState<"all" | "images" | "files">("all");
   const [query, setQuery] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<MemoAttachment | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const fetchAttachments = async () => {
     if (account.type !== "remote") {
@@ -344,7 +323,7 @@ export const AttachmentsView: React.FC<AttachmentsViewProps> = ({
                       parentMemo={memoLookup.get(key)}
                       onPreview={onPreviewImage}
                       onFocusMemo={onFocusMemo}
-                      onDelete={() => handleDelete(att)}
+                      onRequestDelete={() => setPendingDelete(att)}
                       onCopyUrl={() => void handleCopy(att)}
                     />
                   );
@@ -424,7 +403,7 @@ export const AttachmentsView: React.FC<AttachmentsViewProps> = ({
                         )}
                         <button
                           type="button"
-                          onClick={() => void handleDelete(att)}
+                          onClick={() => setPendingDelete(att)}
                           title="删除附件"
                           className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition"
                         >
@@ -439,6 +418,26 @@ export const AttachmentsView: React.FC<AttachmentsViewProps> = ({
           )}
         </div>
       )}
+
+      <ConfirmModal
+        open={Boolean(pendingDelete)}
+        title="删除这个附件？"
+        description="删除后附件将无法恢复，确定要继续吗？"
+        preview={pendingDelete?.filename}
+        confirmLabel="删除"
+        loading={deleting}
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={async () => {
+          if (!pendingDelete) return;
+          setDeleting(true);
+          try {
+            await handleDelete(pendingDelete);
+            setPendingDelete(null);
+          } finally {
+            setDeleting(false);
+          }
+        }}
+      />
     </div>
   );
 };

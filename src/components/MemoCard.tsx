@@ -30,6 +30,7 @@ import {
 import { isTauriRuntime } from "../services/localStore";
 import { formatError } from "../utils/error";
 import { LocationPickerModal } from "./MapView";
+import { ConfirmModal } from "./ConfirmModal";
 
 interface MemoCardProps {
   memo: Memo;
@@ -359,33 +360,13 @@ export const MemoCard: React.FC<MemoCardProps> = ({
               )}
             </button>
 
-            {confirmDelete ? (
-              <div className="flex items-center gap-1 ml-1 bg-rose-50 dark:bg-rose-950/60 px-2 py-0.5 rounded-lg">
-                <button
-                  disabled={deleting}
-                  onClick={() => void handleConfirmDelete()}
-                  className="text-[11px] font-medium text-rose-600 dark:text-rose-300 hover:underline px-1 inline-flex items-center gap-1 disabled:opacity-50"
-                >
-                  {deleting && <Loader2 className="w-3 h-3 animate-spin" />}
-                  确认删除
-                </button>
-                <button
-                  disabled={deleting}
-                  onClick={() => setConfirmDelete(false)}
-                  className="p-0.5 text-slate-400 hover:text-slate-600"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              </div>
-            ) : (
-              <button
-                onClick={() => setConfirmDelete(true)}
-                title="删除"
-                className="p-1.5 rounded-lg text-slate-500 dark:text-zinc-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-              </button>
-            )}
+            <button
+              onClick={() => setConfirmDelete(true)}
+              title="删除"
+              className="p-1.5 rounded-lg text-slate-500 dark:text-zinc-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
           </div>
         </div>
 
@@ -605,6 +586,21 @@ export const MemoCard: React.FC<MemoCardProps> = ({
         initialLocation={editLocation}
         onClose={() => setLocationPickerOpen(false)}
         onConfirm={(loc) => setEditLocation(loc)}
+      />
+
+      <ConfirmModal
+        open={confirmDelete}
+        title="删除这条笔记？"
+        description={
+          account.type === "remote"
+            ? "删除后将从 Memos 服务器永久移除，无法恢复。"
+            : "删除后将从本地空间永久移除，无法恢复。"
+        }
+        preview={memo.content.trim().slice(0, 120)}
+        confirmLabel="删除"
+        loading={deleting}
+        onCancel={() => setConfirmDelete(false)}
+        onConfirm={handleConfirmDelete}
       />
     </>
   );
