@@ -628,6 +628,23 @@ pub fn run() {
 
             let _tray = tray_builder.build(app)?;
 
+            // Load persisted closeToTray preference immediately on startup so closing right after launch behaves accurately
+            if let Ok(path) = store_path(app.handle()) {
+                if let Ok(raw) = fs::read_to_string(path) {
+                    if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+                        if let Some(close_to_tray) = val
+                            .get("settings")
+                            .and_then(|s| s.get("closeToTray"))
+                            .and_then(|v| v.as_bool())
+                        {
+                            app.state::<AppRuntimeState>()
+                                .close_to_tray
+                                .store(close_to_tray, Ordering::Relaxed);
+                        }
+                    }
+                }
+            }
+
             let start_minimized = std::env::args().any(|arg| arg == "--minimized");
             if start_minimized {
                 if let Some(window) = app.get_webview_window("main") {
@@ -643,6 +660,10 @@ pub fn run() {
                 if state.close_to_tray.load(Ordering::Relaxed) {
                     api.prevent_close();
                     let _ = window.hide();
+                } else {
+                    // Explicitly exit app so tray icon & background process terminate cleanly
+                    api.prevent_close();
+                    window.app_handle().exit(0);
                 }
             }
         })

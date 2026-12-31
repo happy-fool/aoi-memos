@@ -1,7 +1,7 @@
 {
   "name": "aoi-memos",
   "private": true,
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Aoi Memos - Native Windows desktop client for self-hosted Memos with auto-update",
   "type": "module",
   "scripts": {

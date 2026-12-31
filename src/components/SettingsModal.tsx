@@ -281,22 +281,44 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               Windows 桌面体验
             </h3>
 
-            <label className="flex items-center justify-between cursor-pointer">
-              <div>
-                <div className="text-xs font-medium text-slate-700 dark:text-zinc-200">
-                  关闭主窗口时最小化到系统托盘
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <div className="text-xs font-medium text-slate-700 dark:text-zinc-200">
+                    点击窗口关闭按钮 (×) 时
+                  </div>
+                  <div className="text-[11px] text-slate-400 dark:text-zinc-500">
+                    {settings.closeToTray
+                      ? "隐藏到系统托盘，保持后台驻留并支持快捷键呼出"
+                      : "直接结束程序并移除托盘图标，不留后台进程"}
+                  </div>
                 </div>
-                <div className="text-[11px] text-slate-400 dark:text-zinc-500">
-                  保持后台驻留，随时通过全局快捷键秒开记录
+                <div className="flex items-center gap-1 bg-slate-100 dark:bg-zinc-800 p-0.5 rounded-xl shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => onChangeSettings({ closeToTray: true })}
+                    className={`px-2.5 py-1 rounded-lg text-xs transition ${
+                      settings.closeToTray
+                        ? "bg-white dark:bg-zinc-700 text-emerald-700 dark:text-emerald-300 shadow-xs font-medium"
+                        : "text-slate-500 dark:text-zinc-400 hover:text-slate-800 dark:hover:text-zinc-200"
+                    }`}
+                  >
+                    保留托盘
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onChangeSettings({ closeToTray: false })}
+                    className={`px-2.5 py-1 rounded-lg text-xs transition ${
+                      !settings.closeToTray
+                        ? "bg-white dark:bg-zinc-700 text-emerald-700 dark:text-emerald-300 shadow-xs font-medium"
+                        : "text-slate-500 dark:text-zinc-400 hover:text-slate-800 dark:hover:text-zinc-200"
+                    }`}
+                  >
+                    彻底关闭
+                  </button>
                 </div>
               </div>
-              <input
-                type="checkbox"
-                checked={settings.closeToTray}
-                onChange={(e) => onChangeSettings({ closeToTray: e.target.checked })}
-                className="accent-emerald-500 w-4 h-4"
-              />
-            </label>
+            </div>
 
             <label className="flex items-center justify-between cursor-pointer">
               <div>
